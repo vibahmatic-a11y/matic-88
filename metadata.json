@@ -1,0 +1,6 @@
+{
+  "name": "VM Chat",
+  "description": "End-to-end encrypted messaging, offline-first chat & media sync, marketplace, Airtel Money Uganda developer portal, and AI assistant.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

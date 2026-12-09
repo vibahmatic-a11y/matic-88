@@ -1,0 +1,69 @@
+name: Build VM Chat APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - name: Restore debug keystore and Firebase config
+        env:
+          KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -f debug.keystore.base64 ]; then
+            tr -d '\r\n[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
+          elif [ -n "$KEYSTORE_BASE64" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n[:space:]' | base64 -d > debug.keystore
+          fi
+          if [ ! -s debug.keystore ]; then
+            echo "::error::Missing debug.keystore and debug.keystore.base64. Google Sign-In requires the registered signing keystore."
+            exit 1
+          fi
+
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+          elif [ ! -s app/google-services.json ] && [ -s google-services.json ]; then
+            cp google-services.json app/google-services.json
+          fi
+          if [ ! -s app/google-services.json ]; then
+            echo "::error::Missing app/google-services.json. Add the GOOGLE_SERVICES_JSON secret in Repo Settings or commit app/google-services.json."
+            exit 1
+          fi
+
+          ACTUAL_SHA1=$(keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -m1 'SHA1:' | sed 's/.*SHA1:[[:space:]]*//; s/://g' | tr '[:upper:]' '[:lower:]')
+          EXPECTED_SHA1=$(grep -o '"certificate_hash"[[:space:]]*:[[:space:]]*"[^"]*"' app/google-services.json | head -n 1 | sed 's/.*"\([^"]*\)"$/\1/' | tr '[:upper:]' '[:lower:]')
+          echo "Keystore SHA-1: $ACTUAL_SHA1 | Expected in google-services.json: $EXPECTED_SHA1"
+          if [ -n "$EXPECTED_SHA1" ] && [ "$ACTUAL_SHA1" != "$EXPECTED_SHA1" ]; then
+            echo "::error::Keystore SHA-1 ($ACTUAL_SHA1) does not match app/google-services.json ($EXPECTED_SHA1). Google Sign-In will fail after selecting email."
+            exit 1
+          fi
+
+      - name: Build the APK
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Verify APK signing certificate
+        run: |
+          keytool -printcert -jarfile app/build/outputs/apk/debug/app-debug.apk | grep -E "Owner:|SHA1:|SHA256:"
+
+      - name: Save the APK so you can download it
+        uses: actions/upload-artifact@v4
+        with:
+          name: vm-chat-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk

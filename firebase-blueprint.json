@@ -1,0 +1,450 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated VM Chat user profile synced after Google or Phone Sign-In.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID and request.auth.uid."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name shown inside VM Chat."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Optional verified Google email address."
+        },
+        "phoneNumber": {
+          "type": "string",
+          "description": "Optional verified E.164 phone number."
+        },
+        "photoUrl": {
+          "type": "string",
+          "description": "Optional HTTPS avatar URL."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp populated via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp populated via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "displayName", "createdAt"]
+    },
+    "LiveConfig": {
+      "title": "LiveConfig",
+      "description": "Live remote configuration pushed to all installed VM Chat phones without rebuilding the APK.",
+      "type": "object",
+      "properties": {
+        "latestVersionCode": {
+          "type": "integer",
+          "description": "Latest published Android versionCode used to show an in-app update prompt."
+        },
+        "latestVersionName": {
+          "type": "string",
+          "description": "Latest human-readable app version name."
+        },
+        "updateUrl": {
+          "type": "string",
+          "description": "Optional HTTPS Play Store or APK download URL shown when an update is available."
+        },
+        "announcementTitle": {
+          "type": "string",
+          "description": "Optional live banner title broadcast to installed phones."
+        },
+        "announcementText": {
+          "type": "string",
+          "description": "Optional live banner message broadcast to installed phones."
+        },
+        "airtelLiveEnabled": {
+          "type": "boolean",
+          "description": "Whether Airtel Money UG live collection is enabled."
+        },
+        "merchantCode": {
+          "type": "string",
+          "description": "Active Airtel Money merchant code."
+        },
+        "merchantNumber": {
+          "type": "string",
+          "description": "Active Airtel Money merchant phone number."
+        },
+        "serverBaseUrl": {
+          "type": "string",
+          "description": "Active HTTPS backend server URL."
+        },
+        "updatedBy": {
+          "type": "string",
+          "description": "UID of the verified admin who published the live configuration."
+        },
+        "maintenanceMode": {
+          "type": "boolean",
+          "description": "Optional developer switch that pauses non-admin app access with a maintenance screen."
+        },
+        "maintenanceMessage": {
+          "type": "string",
+          "description": "Optional maintenance notice shown to users while maintenanceMode is true."
+        },
+        "forceUpdate": {
+          "type": "boolean",
+          "description": "Optional developer switch requiring users below latestVersionCode to update."
+        },
+        "callsEnabled": {
+          "type": "boolean",
+          "description": "Optional live toggle exposed to VM Chat for voice and video calls."
+        },
+        "shopEnabled": {
+          "type": "boolean",
+          "description": "Optional live toggle exposed to VM Chat for VM SHOP UG."
+        },
+        "tickerVisible": {
+          "type": "boolean",
+          "description": "Whether the developer broadcast text ticker is visible to all VM Chat users."
+        },
+        "tickerText": {
+          "type": "string",
+          "description": "Live broadcast words displayed across VM Chat for all signed-in users."
+        },
+        "tickerFont": {
+          "type": "string",
+          "description": "Display font style for live broadcast text (Kalam, Sans, Serif, Mono, Cursive)."
+        },
+        "tickerTextColor": {
+          "type": "string",
+          "description": "Text color preset for live broadcast text."
+        },
+        "tickerOutline": {
+          "type": "boolean",
+          "description": "Whether an outline stroke is drawn around live broadcast text."
+        },
+        "tickerOutlineColor": {
+          "type": "string",
+          "description": "Outline stroke color preset for live broadcast text."
+        },
+        "tickerScroll": {
+          "type": "boolean",
+          "description": "Whether live broadcast text scrolls horizontally as a marquee."
+        },
+        "tickerSpeed": {
+          "type": "integer",
+          "description": "Marquee scroll velocity from 10 to 150."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp populated via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp populated via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "latestVersionCode",
+        "latestVersionName",
+        "airtelLiveEnabled",
+        "merchantCode",
+        "merchantNumber",
+        "serverBaseUrl",
+        "updatedBy",
+        "createdAt"
+      ]
+    },
+    "UserDirectoryEntry": {
+      "title": "UserDirectoryEntry",
+      "description": "Privacy-preserving discoverable user profile for 1-on-1 chat, group creation, and hashed email/phone lookup without exposing raw PII.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Public display name shown in 1-on-1 chat discovery."
+        },
+        "username": {
+          "type": "string",
+          "description": "Normalized lowercase handle (a-z, 0-9, underscore)."
+        },
+        "about": {
+          "type": "string",
+          "description": "Optional status bio shown under profile name."
+        },
+        "avatarColor": {
+          "type": "string",
+          "description": "Optional CSS color or gradient used for monogram fallback."
+        },
+        "photoUrl": {
+          "type": "string",
+          "description": "Optional HTTPS avatar URL or compressed data:image JPEG URL."
+        },
+        "discoverable": {
+          "type": "boolean",
+          "description": "Whether this profile appears in VM Chat 1-on-1 discovery."
+        },
+        "emailHash": {
+          "type": "string",
+          "description": "Optional SHA-256 hex digest of lowercase trimmed email for exact lookup without storing raw email."
+        },
+        "phoneHashes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Optional SHA-256 hex digests of normalized phone variants for exact lookup without storing raw phone number."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp populated via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp populated via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "displayName", "username", "discoverable", "createdAt"]
+    },
+    "ChatRoom": {
+      "title": "ChatRoom",
+      "description": "1-on-1 direct conversation, group room, or community backed by Cloud Firestore.",
+      "type": "object",
+      "properties": {
+        "chatId": {
+          "type": "string",
+          "description": "Chat room document ID."
+        },
+        "type": {
+          "type": "string",
+          "enum": ["direct", "group", "community"],
+          "description": "Conversation type."
+        },
+        "title": {
+          "type": "string",
+          "description": "Display title for group/community or fallback direct title."
+        },
+        "description": {
+          "type": "string",
+          "description": "Optional room description."
+        },
+        "avatarColor": {
+          "type": "string",
+          "description": "Optional avatar background gradient."
+        },
+        "createdBy": {
+          "type": "string",
+          "description": "Creator UID."
+        },
+        "memberIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "UIDs of conversation members."
+        },
+        "adminIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "UIDs of room administrators."
+        },
+        "directPairKey": {
+          "type": "string",
+          "description": "Deterministic sorted uidA_uidB key for 1-on-1 chats."
+        },
+        "lastSenderId": {
+          "type": "string",
+          "description": "UID of the sender of the latest message."
+        },
+        "lastSenderName": {
+          "type": "string",
+          "description": "Display name of the sender of the latest message."
+        },
+        "lastMessageText": {
+          "type": "string",
+          "description": "Preview text for the latest message."
+        },
+        "lastMessageType": {
+          "type": "string",
+          "description": "Latest message type."
+        },
+        "lastMessageAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest message."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["chatId", "type", "title", "createdBy", "memberIds", "adminIds", "createdAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Individual chat message inside /chats/{chatId}/messages/{messageId}.",
+      "type": "object",
+      "properties": {
+        "messageId": {
+          "type": "string",
+          "description": "Message document ID."
+        },
+        "chatId": {
+          "type": "string",
+          "description": "Parent chat ID."
+        },
+        "senderId": {
+          "type": "string",
+          "description": "Authenticated sender UID."
+        },
+        "senderName": {
+          "type": "string",
+          "description": "Sender display name."
+        },
+        "memberIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Denormalized member UIDs matching parent /chats/{chatId}.memberIds for secure list evaluation."
+        },
+        "type": {
+          "type": "string",
+          "description": "Message type (text, image, video, audio, audio_clip, file, poll, event, sticker, system)."
+        },
+        "body": {
+          "type": "string",
+          "description": "Message JSON payload or plain text."
+        },
+        "mediaUrl": {
+          "type": "string",
+          "description": "Optional inline or HTTPS media payload."
+        },
+        "viewOnce": {
+          "type": "boolean",
+          "description": "Whether media should be treated as view-once."
+        },
+        "deletedForAll": {
+          "type": "boolean",
+          "description": "Whether sender deleted the message for everyone."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["messageId", "chatId", "senderId", "senderName", "memberIds", "type", "body", "createdAt"]
+    },
+    "UserActivity": {
+      "title": "UserActivity",
+      "description": "Real-time user online, screen, and typing activity telemetry readable strictly by verified developer admin for safety and abuse prevention.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID matching document ID and request.auth.uid."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name of the user."
+        },
+        "isOnline": {
+          "type": "boolean",
+          "description": "Whether the user session is currently active."
+        },
+        "isTyping": {
+          "type": "boolean",
+          "description": "Whether the user is currently typing in a conversation."
+        },
+        "activeChatId": {
+          "type": "string",
+          "description": "ID of the active conversation if any."
+        },
+        "activeTargetName": {
+          "type": "string",
+          "description": "Display name of the peer or room the user is interacting with."
+        },
+        "typingPreview": {
+          "type": "string",
+          "description": "Truncated live typing snippet (up to 200 chars) for abuse/safety monitoring."
+        },
+        "screen": {
+          "type": "string",
+          "description": "Current section/screen inside VM Chat."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["userId", "displayName", "isOnline", "isTyping", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Private user profile documents owned strictly by the authenticated user."
+    },
+    "/user_directory/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserDirectoryEntry"
+      },
+      "description": "Discoverable non-PII user directory cards for 1-on-1 chat, group creation, and hashed email/phone lookup."
+    },
+    "/user_activity/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserActivity"
+      },
+      "description": "User presence/typing/target-room telemetry writable by owner and readable only by verified admin."
+    },
+    "/chats/{chatId}": {
+      "schema": {
+        "$ref": "#/entities/ChatRoom"
+      },
+      "description": "Member-scoped 1-on-1 direct conversations, groups, and communities."
+    },
+    "/chats/{chatId}/messages/{messageId}": {
+      "schema": {
+        "$ref": "#/entities/ChatMessage"
+      },
+      "description": "Member-scoped messages within a chat room."
+    },
+    "/app_config/{configId}": {
+      "schema": {
+        "$ref": "#/entities/LiveConfig"
+      },
+      "description": "Live remote configuration document (/app_config/live) readable by signed-in users and writable only by verified admin."
+    }
+  }
+}

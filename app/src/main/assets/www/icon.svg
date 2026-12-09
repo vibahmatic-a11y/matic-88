@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="VM Chat">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0d1722" />
+      <stop offset="100%" stop-color="#124c48" />
+    </linearGradient>
+    <linearGradient id="bubble" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#16c79a" />
+      <stop offset="50%" stop-color="#18b6d9" />
+      <stop offset="100%" stop-color="#7873f5" />
+    </linearGradient>
+  </defs>
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#bg)" />
+  <path
+    d="M156 126h200c44 0 80 36 80 80v104c0 44-36 80-80 80H214l-78 54c-11 8-26-1-25-14l6-54c-25-14-41-40-41-70V206c0-44 36-80 80-80z"
+    fill="url(#bubble)"
+  />
+  <path
+    d="M158 202l36 92 36-92M266 294v-92l42 62 42-62v92"
+    fill="none"
+    stroke="#ffffff"
+    stroke-width="28"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+</svg>

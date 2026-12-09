@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
+    <meta name="color-scheme" content="only light" />
+    <meta name="theme-color" content="#065c18" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="VM Chat" />
+    <title>VM Chat</title>
+    <meta name="description" content="Real-time messaging, media sharing, group chats, status updates, and voice & video calls." />
+    <meta property="og:title" content="VM Chat" />
+    <meta property="og:description" content="Real-time messaging, media sharing, group chats, status updates, and voice & video calls." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="manifest" href="/manifest.json" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=JetBrains+Mono:wght@400;600&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
+    <script type="module" crossorigin src="/assets/index-Dd9Romb9.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-cLgr99P1.css">
+  </head>
+  <body class="bg-[var(--vm-bg)] text-[var(--vm-text)] antialiased selection:bg-emerald-500/30">
+    <div id="root"></div>
+    <script>
+      (function () {
+        try {
+          var isDark = localStorage.getItem('vm_theme_dark') === 'true';
+          document.documentElement.classList.toggle('dark', isDark);
+          document.documentElement.style.colorScheme = isDark ? 'only dark' : 'only light';
+          var csMeta = document.querySelector('meta[name="color-scheme"]');
+          if (csMeta) csMeta.setAttribute('content', isDark ? 'only dark' : 'only light');
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', isDark ? '#072a13' : '#065c18');
+        } catch (e) {}
+      })();
+    </script>
+    <script>
+      if ('serviceWorker' in navigator && window.location.protocol !== 'file:' && window.location.hostname !== 'appassets.androidplatform.net') {
+        window.addEventListener('load', function () {
+          var hadController = Boolean(navigator.serviceWorker.controller);
+          var reloaded = false;
+          navigator.serviceWorker.addEventListener('controllerchange', function () {
+            if (hadController && !reloaded) {
+              reloaded = true;
+              window.location.reload();
+            }
+          });
+          navigator.serviceWorker
+            .register('/sw.js', { updateViaCache: 'none' })
+            .then(function (reg) {
+              reg.update().catch(function () {});
+            })
+            .catch(function () {});
+        });
+      }
+    </script>
+  </body>
+</html>

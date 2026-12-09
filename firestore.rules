@@ -1,0 +1,369 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedAdmin() {
+      return isSignedIn() &&
+             request.auth.token.email_verified == true &&
+             request.auth.token.email == 'vibahmatic@gmail.com';
+    }
+
+    function isValidUserProfile(data) {
+      return data.userId is string &&
+             data.userId.size() >= 1 &&
+             data.userId.size() <= 128 &&
+             data.userId == request.auth.uid &&
+             data.displayName is string &&
+             data.displayName.size() >= 1 &&
+             data.displayName.size() <= 80 &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
+             (!('phoneNumber' in data) || (data.phoneNumber is string && data.phoneNumber.size() >= 7 && data.phoneNumber.size() <= 24)) &&
+             (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             (!('updatedAt' in data) || (data.updatedAt is timestamp && data.updatedAt <= request.time));
+    }
+
+    function isValidLiveConfig(data) {
+      return data.latestVersionCode is int &&
+             data.latestVersionCode >= 1 &&
+             data.latestVersionCode <= 100000 &&
+             data.latestVersionName is string &&
+             data.latestVersionName.size() >= 1 &&
+             data.latestVersionName.size() <= 32 &&
+             (!('updateUrl' in data) || (data.updateUrl is string && data.updateUrl.size() <= 500 && (data.updateUrl == '' || data.updateUrl.matches('^https://.*')))) &&
+             (!('announcementTitle' in data) || (data.announcementTitle is string && data.announcementTitle.size() <= 80)) &&
+             (!('announcementText' in data) || (data.announcementText is string && data.announcementText.size() <= 400)) &&
+             data.airtelLiveEnabled is bool &&
+             data.merchantCode is string &&
+             data.merchantCode.size() >= 2 &&
+             data.merchantCode.size() <= 32 &&
+             data.merchantNumber is string &&
+             data.merchantNumber.size() >= 7 &&
+             data.merchantNumber.size() <= 24 &&
+             data.serverBaseUrl is string &&
+             data.serverBaseUrl.size() >= 8 &&
+             data.serverBaseUrl.size() <= 250 &&
+             data.serverBaseUrl.matches('^https://.*') &&
+             data.updatedBy is string &&
+             data.updatedBy.size() >= 1 &&
+             data.updatedBy.size() <= 128 &&
+             data.updatedBy == request.auth.uid &&
+             (!('maintenanceMode' in data) || data.maintenanceMode is bool) &&
+             (!('maintenanceMessage' in data) || (data.maintenanceMessage is string && data.maintenanceMessage.size() <= 400)) &&
+             (!('forceUpdate' in data) || data.forceUpdate is bool) &&
+             (!('callsEnabled' in data) || data.callsEnabled is bool) &&
+             (!('shopEnabled' in data) || data.shopEnabled is bool) &&
+             (!('tickerVisible' in data) || data.tickerVisible is bool) &&
+             (!('tickerText' in data) || (data.tickerText is string && data.tickerText.size() <= 500)) &&
+             (!('tickerFont' in data) || (data.tickerFont is string && data.tickerFont in ['Kalam', 'Sans', 'Serif', 'Mono', 'Cursive'])) &&
+             (!('tickerTextColor' in data) || (data.tickerTextColor is string && data.tickerTextColor in ['green', 'emerald', 'white', 'yellow', 'cyan', 'red', 'orange', 'pink'])) &&
+             (!('tickerOutline' in data) || data.tickerOutline is bool) &&
+             (!('tickerOutlineColor' in data) || (data.tickerOutlineColor is string && data.tickerOutlineColor in ['black', 'white', 'green', 'blue', 'red'])) &&
+             (!('tickerScroll' in data) || data.tickerScroll is bool) &&
+             (!('tickerSpeed' in data) || (data.tickerSpeed is int && data.tickerSpeed >= 10 && data.tickerSpeed <= 150)) &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             (!('updatedAt' in data) || (data.updatedAt is timestamp && data.updatedAt <= request.time));
+    }
+
+    function isValidSha256Hex(val) {
+      return val is string && val.matches('^[a-f0-9]{64}$');
+    }
+
+    function isValidPhoneHashList(list) {
+      return list is list &&
+             list.size() <= 4 &&
+             (list.size() == 0 || isValidSha256Hex(list[0])) &&
+             (list.size() <= 1 || isValidSha256Hex(list[1])) &&
+             (list.size() <= 2 || isValidSha256Hex(list[2])) &&
+             (list.size() <= 3 || isValidSha256Hex(list[3]));
+    }
+
+    function isValidMemberList(list, maxLen) {
+      return list is list &&
+             list.size() >= 1 &&
+             list.size() <= maxLen;
+    }
+
+    function isValidUserDirectory(data, userId) {
+      return data.userId is string &&
+             data.userId.size() >= 1 &&
+             data.userId.size() <= 128 &&
+             data.userId == userId &&
+             data.displayName is string &&
+             data.displayName.size() >= 1 &&
+             data.displayName.size() <= 80 &&
+             data.username is string &&
+             data.username.size() >= 1 &&
+             data.username.size() <= 32 &&
+             data.username.matches('^[a-z0-9_]+$') &&
+             data.discoverable is bool &&
+             (!('about' in data) || (data.about is string && data.about.size() <= 160)) &&
+             (!('avatarColor' in data) || (data.avatarColor is string && data.avatarColor.size() <= 100)) &&
+             (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 90000 && (data.photoUrl == '' || data.photoUrl.matches('^https://.*') || data.photoUrl.matches('^data:image/.*')))) &&
+             (!('emailHash' in data) || (data.emailHash is string && (data.emailHash == '' || isValidSha256Hex(data.emailHash)))) &&
+             (!('phoneHashes' in data) || isValidPhoneHashList(data.phoneHashes)) &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             (!('updatedAt' in data) || (data.updatedAt is timestamp && data.updatedAt <= request.time));
+    }
+
+    function isValidChatRoom(data, chatId) {
+      return data.chatId is string &&
+             data.chatId == chatId &&
+             data.type in ['direct', 'group', 'community'] &&
+             data.title is string &&
+             data.title.size() <= 80 &&
+             (data.type == 'direct' || data.title.size() >= 1) &&
+             (!('description' in data) || (data.description is string && data.description.size() <= 240)) &&
+             (!('avatarColor' in data) || (data.avatarColor is string && data.avatarColor.size() <= 100)) &&
+             data.createdBy is string &&
+             data.createdBy.size() >= 1 &&
+             data.createdBy.size() <= 128 &&
+             isValidMemberList(data.memberIds, 50) &&
+             (data.type != 'direct' || data.memberIds.size() == 2) &&
+             isValidMemberList(data.adminIds, 25) &&
+             (!('directPairKey' in data) || (data.directPairKey is string && data.directPairKey.size() <= 128)) &&
+             (!('lastSenderId' in data) || (data.lastSenderId is string && data.lastSenderId.size() <= 128)) &&
+             (!('lastSenderName' in data) || (data.lastSenderName is string && data.lastSenderName.size() <= 80)) &&
+             (!('lastMessageText' in data) || (data.lastMessageText is string && data.lastMessageText.size() <= 2000)) &&
+             (!('lastMessageType' in data) || (data.lastMessageType is string && data.lastMessageType.size() <= 32)) &&
+             (!('lastMessageAt' in data) || (data.lastMessageAt is timestamp && data.lastMessageAt <= request.time)) &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             (!('updatedAt' in data) || (data.updatedAt is timestamp && data.updatedAt <= request.time));
+    }
+
+    function isValidChatMessage(data, chatId, messageId) {
+      return data.messageId is string &&
+             data.messageId == messageId &&
+             data.chatId is string &&
+             data.chatId == chatId &&
+             data.senderId is string &&
+             data.senderId.size() >= 1 &&
+             data.senderId.size() <= 128 &&
+             data.senderName is string &&
+             data.senderName.size() >= 1 &&
+             data.senderName.size() <= 80 &&
+             isValidMemberList(data.memberIds, 50) &&
+             data.type in ['text', 'image', 'video', 'audio', 'audio_clip', 'file', 'poll', 'event', 'sticker', 'system'] &&
+             data.body is string &&
+             data.body.size() <= 650000 &&
+             (!('mediaUrl' in data) || (data.mediaUrl is string && data.mediaUrl.size() <= 650000 && (data.mediaUrl == '' || data.mediaUrl.matches('^https://.*') || data.mediaUrl.matches('^data:.*') || data.mediaUrl.matches('^local-[a-z]+://.*')))) &&
+             (!('viewOnce' in data) || data.viewOnce is bool) &&
+             (!('deletedForAll' in data) || data.deletedForAll is bool) &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             (!('updatedAt' in data) || (data.updatedAt is timestamp && data.updatedAt <= request.time));
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isVerifiedAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isVerifiedAdmin());
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isOwner(userId) &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'phoneNumber', 'photoUrl', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isOwner(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'phoneNumber', 'photoUrl', 'updatedAt']);
+
+      allow delete: if isValidId(userId) && isOwner(userId);
+    }
+
+    match /user_directory/{userId} {
+      allow get: if isValidId(userId) &&
+                    isSignedIn() &&
+                    (existing().discoverable == true ||
+                     existing().userId == request.auth.uid ||
+                     isVerifiedAdmin());
+      allow list: if isSignedIn() &&
+                     (existing().discoverable == true ||
+                      existing().userId == request.auth.uid ||
+                      isVerifiedAdmin());
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       (isOwner(userId) || isVerifiedAdmin()) &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'username', 'discoverable', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'username', 'about', 'avatarColor', 'photoUrl', 'discoverable', 'emailHash', 'phoneHashes', 'createdAt', 'updatedAt']) &&
+                       isValidUserDirectory(incoming(), userId);
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       (isOwner(userId) || isVerifiedAdmin()) &&
+                       isValidUserDirectory(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'username', 'about', 'avatarColor', 'photoUrl', 'discoverable', 'emailHash', 'phoneHashes', 'updatedAt']);
+
+      allow delete: if isValidId(userId) && isOwner(userId);
+    }
+
+    function isValidUserActivity(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.userId == request.auth.uid &&
+             data.displayName is string &&
+             data.displayName.size() >= 1 &&
+             data.displayName.size() <= 80 &&
+             data.isOnline is bool &&
+             data.isTyping is bool &&
+             (!('activeChatId' in data) || (data.activeChatId is string && data.activeChatId.size() <= 128)) &&
+             (!('activeTargetName' in data) || (data.activeTargetName is string && data.activeTargetName.size() <= 80)) &&
+             (!('typingPreview' in data) || (data.typingPreview is string && data.typingPreview.size() <= 200)) &&
+             (!('screen' in data) || (data.screen is string && data.screen.size() <= 40)) &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             (!('updatedAt' in data) || (data.updatedAt is timestamp && data.updatedAt <= request.time));
+    }
+
+    match /user_activity/{userId} {
+      allow get: if isValidId(userId) && isVerifiedAdmin();
+      allow list: if isVerifiedAdmin();
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isOwner(userId) &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'isOnline', 'isTyping', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'isOnline', 'isTyping', 'activeChatId', 'activeTargetName', 'typingPreview', 'screen', 'createdAt', 'updatedAt']) &&
+                       isValidUserActivity(incoming(), userId);
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isOwner(userId) &&
+                       isValidUserActivity(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'isOnline', 'isTyping', 'activeChatId', 'activeTargetName', 'typingPreview', 'screen', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    match /chats/{chatId} {
+      allow get: if isValidId(chatId) &&
+                    isSignedIn() &&
+                    (request.auth.uid in existing().memberIds || isVerifiedAdmin());
+      allow list: if isSignedIn() &&
+                     (request.auth.uid in existing().memberIds || isVerifiedAdmin());
+
+      allow create: if isSignedIn() &&
+                       isValidId(chatId) &&
+                       incoming().keys().hasAll(['chatId', 'type', 'title', 'createdBy', 'memberIds', 'adminIds', 'createdAt']) &&
+                       incoming().keys().hasOnly(['chatId', 'type', 'title', 'description', 'avatarColor', 'createdBy', 'memberIds', 'adminIds', 'directPairKey', 'lastSenderId', 'lastSenderName', 'lastMessageText', 'lastMessageType', 'lastMessageAt', 'createdAt', 'updatedAt']) &&
+                       incoming().createdBy == request.auth.uid &&
+                       request.auth.uid in incoming().memberIds &&
+                       request.auth.uid in incoming().adminIds &&
+                       isValidChatRoom(incoming(), chatId);
+
+      allow update: if isSignedIn() &&
+                       isValidId(chatId) &&
+                       request.auth.uid in existing().memberIds &&
+                       isValidChatRoom(incoming(), chatId) &&
+                       incoming().chatId == existing().chatId &&
+                       incoming().type == existing().type &&
+                       incoming().createdBy == existing().createdBy &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['lastSenderId', 'lastSenderName', 'lastMessageText', 'lastMessageType', 'lastMessageAt', 'updatedAt']) &&
+                          (!('lastSenderId' in incoming()) || incoming().lastSenderId == request.auth.uid)) ||
+                         (existing().type != 'direct' &&
+                          request.auth.uid in existing().adminIds &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'avatarColor', 'memberIds', 'adminIds', 'updatedAt']))
+                       );
+
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        allow get: if isValidId(chatId) &&
+                      isValidId(messageId) &&
+                      isSignedIn() &&
+                      (request.auth.uid in existing().memberIds || isVerifiedAdmin());
+        allow list: if isValidId(chatId) &&
+                       isSignedIn() &&
+                       (request.auth.uid in existing().memberIds || isVerifiedAdmin());
+
+        allow create: if isSignedIn() &&
+                         isValidId(chatId) &&
+                         isValidId(messageId) &&
+                         exists(/databases/$(database)/documents/chats/$(chatId)) &&
+                         request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.memberIds &&
+                         incoming().keys().hasAll(['messageId', 'chatId', 'senderId', 'senderName', 'memberIds', 'type', 'body', 'createdAt']) &&
+                         incoming().keys().hasOnly(['messageId', 'chatId', 'senderId', 'senderName', 'memberIds', 'type', 'body', 'mediaUrl', 'viewOnce', 'deletedForAll', 'createdAt', 'updatedAt']) &&
+                         incoming().senderId == request.auth.uid &&
+                         incoming().memberIds == get(/databases/$(database)/documents/chats/$(chatId)).data.memberIds &&
+                         isValidChatMessage(incoming(), chatId, messageId);
+
+        allow update: if isSignedIn() &&
+                         isValidId(chatId) &&
+                         isValidId(messageId) &&
+                         request.auth.uid in existing().memberIds &&
+                         existing().senderId == request.auth.uid &&
+                         isValidChatMessage(incoming(), chatId, messageId) &&
+                         incoming().messageId == existing().messageId &&
+                         incoming().chatId == existing().chatId &&
+                         incoming().senderId == existing().senderId &&
+                         incoming().memberIds == existing().memberIds &&
+                         incoming().type == existing().type &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['body', 'deletedForAll', 'updatedAt']);
+
+        allow delete: if false;
+      }
+    }
+
+    match /app_config/{configId} {
+      allow get: if isValidId(configId) && configId == 'live' && isSignedIn();
+      allow list: if false;
+
+      allow create: if isVerifiedAdmin() &&
+                       isValidId(configId) &&
+                       configId == 'live' &&
+                       incoming().keys().hasAll(['latestVersionCode', 'latestVersionName', 'airtelLiveEnabled', 'merchantCode', 'merchantNumber', 'serverBaseUrl', 'updatedBy', 'createdAt']) &&
+                       incoming().keys().hasOnly(['latestVersionCode', 'latestVersionName', 'updateUrl', 'announcementTitle', 'announcementText', 'airtelLiveEnabled', 'merchantCode', 'merchantNumber', 'serverBaseUrl', 'updatedBy', 'maintenanceMode', 'maintenanceMessage', 'forceUpdate', 'callsEnabled', 'shopEnabled', 'tickerVisible', 'tickerText', 'tickerFont', 'tickerTextColor', 'tickerOutline', 'tickerOutlineColor', 'tickerScroll', 'tickerSpeed', 'createdAt', 'updatedAt']) &&
+                       isValidLiveConfig(incoming());
+
+      allow update: if isVerifiedAdmin() &&
+                       isValidId(configId) &&
+                       configId == 'live' &&
+                       isValidLiveConfig(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['latestVersionCode', 'latestVersionName', 'updateUrl', 'announcementTitle', 'announcementText', 'airtelLiveEnabled', 'merchantCode', 'merchantNumber', 'serverBaseUrl', 'updatedBy', 'maintenanceMode', 'maintenanceMessage', 'forceUpdate', 'callsEnabled', 'shopEnabled', 'tickerVisible', 'tickerText', 'tickerFont', 'tickerTextColor', 'tickerOutline', 'tickerOutlineColor', 'tickerScroll', 'tickerSpeed', 'updatedAt']);
+
+      allow delete: if false;
+    }
+  }
+}
