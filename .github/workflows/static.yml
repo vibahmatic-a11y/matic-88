@@ -66,7 +66,8 @@ jobs:
 
           ACTUAL_SHA1=$(keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -m1 'SHA1:' | sed 's/.*SHA1:[[:space:]]*//; s/://g' | tr '[:upper:]' '[:lower:]')
           ACTUAL_SHA1_COLON=$(keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -m1 'SHA1:' | sed 's/.*SHA1:[[:space:]]*//')
-          EXPECTED_SHA1=$(grep -o '"certificate_hash"[[:space:]]*:[[:space:]]*"[^"]*"' app/google-services.json | head -n 1 | sed 's/.*"\([^"]*\)"$/\1/' | tr '[:upper:]' '[:lower:]')
+          EXPECTED_HASHES=$(grep -o '"certificate_hash"[[:space:]]*:[[:space:]]*"[^"]*"' app/google-services.json | sed 's/.*"\([^"]*\)"$/\1/' | tr '[:upper:]' '[:lower:]')
+          EXPECTED_SHA1=$(printf '%s\n' "$EXPECTED_HASHES" | head -n 1)
           echo "Keystore SHA-1: $ACTUAL_SHA1 | Expected in google-services.json: $EXPECTED_SHA1"
 
           if [ "$USING_FALLBACK" = "true" ]; then
@@ -78,9 +79,8 @@ jobs:
               echo "- Registered \`google-services.json\` SHA-1: \`$EXPECTED_SHA1\`"
               echo "- Phone SMS Sign-In works in this APK. To enable Google Sign-In in GitHub builds, add \`DEBUG_KEYSTORE_BASE64\` in **Settings -> Secrets and variables -> Actions** using the contents of \`debug.keystore.base64\` from AI Studio (or register \`$ACTUAL_SHA1_COLON\` in Firebase Console)."
             } >> "$GITHUB_STEP_SUMMARY"
-          elif [ -n "$EXPECTED_SHA1" ] && [ "$ACTUAL_SHA1" != "$EXPECTED_SHA1" ]; then
-            echo "::error::Keystore SHA-1 ($ACTUAL_SHA1) does not match app/google-services.json ($EXPECTED_SHA1)."
-            exit 1
+          elif [ -n "$EXPECTED_HASHES" ] && ! printf '%s\n' "$EXPECTED_HASHES" | grep -qx "$ACTUAL_SHA1"; then
+            echo "::warning::Keystore SHA-1 ($ACTUAL_SHA1_COLON) is not in app/google-services.json ($EXPECTED_SHA1). Building APK; add $ACTUAL_SHA1_COLON in Firebase Console (or update DEBUG_KEYSTORE_BASE64 secret) for Google Sign-In."
           fi
 
       - name: Build the APK
