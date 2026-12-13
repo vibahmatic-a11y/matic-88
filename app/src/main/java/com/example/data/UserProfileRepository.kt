@@ -260,6 +260,8 @@ class UserProfileRepository(
                 "discoverable" to true,
                 "emailHash" to emailHash,
                 "phoneHashes" to phoneHashes,
+                "online" to true,
+                "lastSeen" to FieldValue.serverTimestamp(),
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp(),
             )
@@ -292,10 +294,10 @@ class UserProfileRepository(
             if (safePhoto.isNotEmpty() && existingDir.getString("photoUrl").isNullOrBlank()) {
                 updates["photoUrl"] = safePhoto
             }
-            if (updates.isNotEmpty()) {
-                updates["updatedAt"] = FieldValue.serverTimestamp()
-                dirRef.update(updates).await()
-            }
+            updates["online"] = true
+            updates["lastSeen"] = FieldValue.serverTimestamp()
+            updates["updatedAt"] = FieldValue.serverTimestamp()
+            dirRef.update(updates).await()
         }
     }
 
@@ -334,6 +336,8 @@ class UserProfileRepository(
                     "discoverable" to true,
                     "emailHash" to emailHash,
                     "phoneHashes" to phoneHashes,
+                    "online" to true,
+                    "lastSeen" to FieldValue.serverTimestamp(),
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
@@ -346,6 +350,8 @@ class UserProfileRepository(
                     "avatarColor" to safeColor,
                     "photoUrl" to safePhoto,
                     "discoverable" to true,
+                    "online" to true,
+                    "lastSeen" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
                 if (emailHash.isNotEmpty()) updates["emailHash"] = emailHash

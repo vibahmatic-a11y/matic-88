@@ -118,6 +118,85 @@ internal object DeveloperDiagnostics {
         }
     }
 
+    fun normalizeUpgradeDownloadUrl(rawUrl: String): String {
+        val trimmed = rawUrl.trim()
+        if (trimmed.contains("dropbox.com/", ignoreCase = true)) {
+            return when {
+                trimmed.contains("?dl=0") -> trimmed.replace("?dl=0", "?dl=1")
+                trimmed.contains("&dl=0") -> trimmed.replace("&dl=0", "&dl=1")
+                else -> trimmed
+            }
+        }
+        return trimmed
+    }
+
+    suspend fun verifyUpgradeDownloadUrl(rawUrl: String): EndpointProbeResult = withContext(Dispatchers.IO) {
+        val cleanUrl = normalizeUpgradeDownloadUrl(rawUrl)
+        if (!cleanUrl.startsWith("https://")) {
+            return@withContext EndpointProbeResult(
+                label = "Upgrade Link",
+                url = cleanUrl,
+                ok = false,
+                statusCode = null,
+                latencyMs = 0L,
+                detail = "Must start with https://",
+            )
+        }
+        val started = System.currentTimeMillis()
+        var conn: HttpURLConnection? = null
+        try {
+            conn = (URL(cleanUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                setRequestProperty("Range", "bytes=0-511")
+                setRequestProperty("User-Agent", "VMChat-UpgradeCheck/1.0")
+                connectTimeout = 8000
+                readTimeout = 8000
+                instanceFollowRedirects = true
+            }
+            val code = conn.responseCode
+            val contentType = conn.contentType.orEmpty().lowercase()
+            val snippet = if (code >= 400 || contentType.contains("text/html") || contentType.contains("text/plain")) {
+                val stream = if (code >= 400) conn.errorStream else conn.inputStream
+                stream?.use { s ->
+                    val buf = ByteArray(512)
+                    val read = s.read(buf)
+                    if (read > 0) String(buf, 0, read, Charsets.UTF_8) else ""
+                }.orEmpty()
+            } else {
+                ""
+            }
+            val elapsed = (System.currentTimeMillis() - started).coerceAtLeast(1L)
+            val looksLikeCannotGet = snippet.contains("Cannot GET", ignoreCase = true)
+            val ok = code in 200..399 && !looksLikeCannotGet
+            val detail = when {
+                looksLikeCannotGet -> "HTTP $code: Cannot GET (file not hosted at this URL)"
+                code == 404 -> "HTTP 404: Link not found on server"
+                code >= 400 -> "HTTP $code error"
+                else -> "Reachable (HTTP $code in ${elapsed}ms)"
+            }
+            EndpointProbeResult(
+                label = "Upgrade Link",
+                url = cleanUrl,
+                ok = ok,
+                statusCode = code,
+                latencyMs = elapsed,
+                detail = detail,
+            )
+        } catch (e: Exception) {
+            val elapsed = (System.currentTimeMillis() - started).coerceAtLeast(1L)
+            EndpointProbeResult(
+                label = "Upgrade Link",
+                url = cleanUrl,
+                ok = false,
+                statusCode = null,
+                latencyMs = elapsed,
+                detail = e.localizedMessage ?: e.javaClass.simpleName,
+            )
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
     fun inspectLocalStorage(context: Context): StorageSnapshot {
         val kvDir = File(context.filesDir, "vmchat_kv")
         val kvFiles = kvDir.listFiles()?.filter { it.isFile } ?: emptyList()

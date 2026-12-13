@@ -102,6 +102,7 @@ import com.example.ui.developer.LiveTickerBroadcastBar
 import com.example.ui.liveconfig.AdminLiveConfigDialog
 import com.example.ui.liveconfig.LiveConfigBanners
 import com.example.ui.liveconfig.LiveConfigViewModel
+import com.example.ui.liveconfig.ReinstallVmChatUpgradeDialog
 import com.example.ui.liveconfig.SupportVmChatDialog
 import com.example.ui.theme.VmChatTheme
 import com.example.ui.video.VmVideoPlayerDialog
@@ -126,6 +127,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
@@ -299,12 +301,14 @@ private fun VmChatAuthenticatedHost(
     )
     val liveConfig by liveConfigViewModel.liveConfig.collectAsStateWithLifecycle()
     val dismissedAnnouncementText by liveConfigViewModel.dismissedAnnouncementText.collectAsStateWithLifecycle()
+    val dismissedUpgradeVersionCode by liveConfigViewModel.dismissedUpgradeVersionCode.collectAsStateWithLifecycle()
     val isPublishingConfig by liveConfigViewModel.isPublishing.collectAsStateWithLifecycle()
     val publishMessage by liveConfigViewModel.publishMessage.collectAsStateWithLifecycle()
     val isAdminUser = remember(user.uid, user.email, user.isEmailVerified) { isLiveConfigAdmin(user) }
     var showAdminDialog by remember { mutableStateOf(false) }
     var showSupportDialog by remember { mutableStateOf(false) }
     var showVideoPlayer by remember { mutableStateOf(false) }
+    var showReinstallDialog by rememberSaveable(user.uid) { mutableStateOf(false) }
 
     val developerViewModel: DeveloperConsoleViewModel = viewModel(
         key = "dev_${user.uid}",
@@ -353,6 +357,7 @@ private fun VmChatAuthenticatedHost(
     val messageObserverJobs = remember(user.uid) { ConcurrentHashMap<String, Job>() }
 
     var isAppInForeground by remember { mutableStateOf(true) }
+    var readReceiptsEnabled by remember(user.uid) { mutableStateOf(true) }
     var activeOpenChatId by remember(user.uid) { mutableStateOf("") }
     var lastScreenName by remember(user.uid) { mutableStateOf("chats") }
     var lastTargetName by remember(user.uid) { mutableStateOf("") }
@@ -403,7 +408,7 @@ private fun VmChatAuthenticatedHost(
         }
     }
 
-    val isModalOverlayOpen = showAdminDialog || showDeveloperSheet || showSupportDialog || showVideoPlayer
+    val isModalOverlayOpen = showAdminDialog || showDeveloperSheet || showSupportDialog || showVideoPlayer || showReinstallDialog
     LaunchedEffect(isModalOverlayOpen, webViewRef) {
         val wv = webViewRef ?: return@LaunchedEffect
         if (isModalOverlayOpen) {
@@ -428,6 +433,10 @@ private fun VmChatAuthenticatedHost(
                 Lifecycle.Event.ON_START -> {
                     isAppInForeground = true
                     authScope.launch(Dispatchers.IO) {
+                        socialRepository.updateMyPresence(online = true)
+                        if (activeOpenChatId.isNotBlank() && readReceiptsEnabled) {
+                            socialRepository.markChatRead(activeOpenChatId)
+                        }
                         socialRepository.reportUserActivity(
                             screen = lastScreenName,
                             isOnline = true,
@@ -441,6 +450,7 @@ private fun VmChatAuthenticatedHost(
                 Lifecycle.Event.ON_STOP -> {
                     isAppInForeground = false
                     authScope.launch(Dispatchers.IO) {
+                        socialRepository.updateMyPresence(online = false)
                         socialRepository.reportUserActivity(
                             screen = lastScreenName,
                             isOnline = false,
@@ -457,6 +467,18 @@ private fun VmChatAuthenticatedHost(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    LaunchedEffect(user.uid, isAppInForeground) {
+        if (!isAppInForeground) return@LaunchedEffect
+        while (isAppInForeground) {
+            delay(55_000L)
+            if (isAppInForeground) {
+                withContext(Dispatchers.IO) {
+                    socialRepository.updateMyPresence(online = true)
+                }
+            }
         }
     }
 
@@ -519,12 +541,19 @@ private fun VmChatAuthenticatedHost(
         )
     }
 
-    LaunchedEffect(liveConfig) {
+    LaunchedEffect(liveConfig, isAdminUser, dismissedUpgradeVersionCode) {
         latestLiveConfigJson = liveConfig.toJsonString()
         webViewRef?.evaluateJavascript(
             "window.__VM_LIVE_CONFIG__ = $latestLiveConfigJson; window.dispatchEvent(new CustomEvent('vm-live-config-updated', { detail: $latestLiveConfigJson }));",
             null
         )
+        if (!isAdminUser &&
+            liveConfig.hasAvailableUpdate(BuildConfig.VERSION_CODE) &&
+            !liveConfig.isForceUpdateRequired(BuildConfig.VERSION_CODE) &&
+            liveConfig.latestVersionCode > dismissedUpgradeVersionCode
+        ) {
+            showReinstallDialog = true
+        }
         if (!hasLiveConfigBaseline) {
             hasLiveConfigBaseline = true
             lastNotifiedAnnouncement = liveConfig.announcementText
@@ -549,8 +578,8 @@ private fun VmChatAuthenticatedHost(
                 lastNotifiedVersionCode = liveConfig.latestVersionCode
                 VmNotificationHelper.notifyImportant(
                     context = context,
-                    title = "VM Chat v${liveConfig.latestVersionName} Update",
-                    body = "A new version of VM Chat is ready. Tap to open.",
+                    title = "Reinstall VM Chat v${liveConfig.latestVersionName}",
+                    body = "A new VM Chat upgrade is ready. Tap to download & reinstall.",
                     category = "update",
                     tag = "live_update_${liveConfig.latestVersionCode}",
                 )
@@ -582,6 +611,9 @@ private fun VmChatAuthenticatedHost(
                         "window.__VM_CLOUD_CHATS__ = $json; window.dispatchEvent(new CustomEvent('vm-cloud-chats-updated', { detail: $json }));",
                         null
                     )
+                    launch(Dispatchers.IO) {
+                        socialRepository.markChatsDeliveredIfNeeded(list, user.uid)
+                    }
                     if (!initialLoaded) {
                         initialLoaded = true
                         list.forEach { room ->
@@ -688,6 +720,9 @@ private fun VmChatAuthenticatedHost(
             },
             onOpenSupportDialog = {
                 showSupportDialog = true
+            },
+            onOpenReinstallDialog = {
+                showReinstallDialog = true
             },
         )
 
@@ -869,6 +904,13 @@ private fun VmChatAuthenticatedHost(
                                                             null
                                                         )
                                                     }
+                                                    if (isAppInForeground && activeOpenChatId == cleanId && readReceiptsEnabled &&
+                                                        list.any { it.senderId.isNotBlank() && it.senderId != user.uid }
+                                                    ) {
+                                                        launch(Dispatchers.IO) {
+                                                            socialRepository.markChatRead(cleanId)
+                                                        }
+                                                    }
                                                 }
                                             } catch (_: Exception) {
                                                 messageObserverJobs.remove(cleanId)
@@ -921,17 +963,72 @@ private fun VmChatAuthenticatedHost(
                                             .toString()
                                     }
                                 },
+                                onSendChatMessageAsync = { requestId, chatId, type, body, mediaUrl, viewOnce, previewText ->
+                                    authScope.launch(Dispatchers.IO) {
+                                        val payloadJson = try {
+                                            withTimeout(18_000L) {
+                                                val result = socialRepository.sendMessage(
+                                                    chatId = chatId,
+                                                    type = type,
+                                                    body = body,
+                                                    mediaUrl = mediaUrl,
+                                                    viewOnce = viewOnce,
+                                                    previewText = previewText,
+                                                )
+                                                result.fold(
+                                                    onSuccess = { msg ->
+                                                        JSONObject()
+                                                            .put("requestId", requestId)
+                                                            .put("ok", true)
+                                                            .put("message", msg.toJsonObject())
+                                                            .toString()
+                                                    },
+                                                    onFailure = { err ->
+                                                        JSONObject()
+                                                            .put("requestId", requestId)
+                                                            .put("ok", false)
+                                                            .put("error", err.localizedMessage ?: "Failed to send message")
+                                                            .toString()
+                                                    }
+                                                )
+                                            }
+                                        } catch (e: Exception) {
+                                            JSONObject()
+                                                .put("requestId", requestId)
+                                                .put("ok", false)
+                                                .put("error", e.localizedMessage ?: "Failed to send message")
+                                                .toString()
+                                        }
+                                        activity.runOnUiThread {
+                                            webViewRef?.evaluateJavascript(
+                                                "window.dispatchEvent(new CustomEvent('vm-send-result', { detail: $payloadJson }));",
+                                                null
+                                            )
+                                        }
+                                    }
+                                },
                                 onDeleteChatMessageForAll = { chatId, messageId ->
                                     authScope.launch(Dispatchers.IO) {
                                         socialRepository.markMessageDeletedForAll(chatId, messageId)
                                     }
+                                },
+                                onMarkChatRead = { rawChatId ->
+                                    val cleanId = rawChatId.trim()
+                                    if (cleanId.isNotEmpty() && readReceiptsEnabled) {
+                                        authScope.launch(Dispatchers.IO) {
+                                            socialRepository.markChatRead(cleanId)
+                                        }
+                                    }
+                                },
+                                onSetReadReceiptsEnabled = { enabled ->
+                                    readReceiptsEnabled = enabled
                                 },
                                 onReportUserActivity = { screen, isOnline, isTyping, chatId, targetName, preview ->
                                     lastScreenName = screen.trim().ifBlank { "chats" }
                                     lastTargetName = targetName.trim()
                                     activityWriteJob?.cancel()
                                     activityWriteJob = authScope.launch(Dispatchers.IO) {
-                                        delay(350L)
+                                        delay(500L)
                                         socialRepository.reportUserActivity(
                                             screen = screen,
                                             isOnline = isOnline,
@@ -943,7 +1040,13 @@ private fun VmChatAuthenticatedHost(
                                     }
                                 },
                                 onActiveChatChanged = { chatId ->
-                                    activeOpenChatId = chatId.trim()
+                                    val cleanId = chatId.trim()
+                                    activeOpenChatId = cleanId
+                                    if (cleanId.isNotEmpty() && !cleanId.startsWith("saved_") && readReceiptsEnabled) {
+                                        authScope.launch(Dispatchers.IO) {
+                                            socialRepository.markChatRead(cleanId)
+                                        }
+                                    }
                                 },
                                 onOpenVideoPlayer = {
                                     activity.runOnUiThread {
@@ -1350,6 +1453,21 @@ private fun VmChatAuthenticatedHost(
                         tickerSpeed = tickerSpeed,
                     )
                 },
+                onSendUpgrade = { updateUrl, versionName, upgradeMessage, forceUpgrade ->
+                    developerViewModel.sendOneTapUpgrade(
+                        baseConfig = liveConfig,
+                        updateUrl = updateUrl,
+                        versionName = versionName,
+                        upgradeMessage = upgradeMessage,
+                        forceUpgrade = forceUpgrade,
+                    )
+                },
+                onTestUpgradeUrl = { updateUrl ->
+                    developerViewModel.testUpgradeUrl(updateUrl)
+                },
+                onClearUpgrade = {
+                    developerViewModel.clearActiveUpgrade(liveConfig)
+                },
                 onOpenLivePush = {
                     showDeveloperSheet = false
                     liveConfigViewModel.clearPublishMessage()
@@ -1405,5 +1523,15 @@ private fun VmChatAuthenticatedHost(
 
     if (showVideoPlayer) {
         VmVideoPlayerDialog(onDismiss = { showVideoPlayer = false })
+    }
+
+    if (showReinstallDialog && liveConfig.hasAvailableUpdate(BuildConfig.VERSION_CODE)) {
+        ReinstallVmChatUpgradeDialog(
+            config = liveConfig,
+            onDismiss = {
+                liveConfigViewModel.dismissUpgradePrompt(liveConfig.latestVersionCode)
+                showReinstallDialog = false
+            },
+        )
     }
 }

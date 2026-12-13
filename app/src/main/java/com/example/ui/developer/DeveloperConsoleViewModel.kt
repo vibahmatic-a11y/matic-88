@@ -491,6 +491,70 @@ class DeveloperConsoleViewModel(
         }
     }
 
+    fun testUpgradeUrl(updateUrl: String) {
+        if (!_isUnlocked.value || _isSavingControls.value) return
+        _isSavingControls.value = true
+        _controlsMessage.value = null
+        viewModelScope.launch {
+            val probe = DeveloperDiagnostics.verifyUpgradeDownloadUrl(updateUrl)
+            _isSavingControls.value = false
+            _controlsMessage.value = if (probe.ok) {
+                "Link OK: ${probe.detail}"
+            } else {
+                "Link check failed: ${probe.detail}"
+            }
+        }
+    }
+
+    fun clearActiveUpgrade(baseConfig: LiveConfig) {
+        if (!_isUnlocked.value || _isSavingControls.value) return
+        _isSavingControls.value = true
+        _controlsMessage.value = null
+        viewModelScope.launch {
+            val result = liveConfigRepository.clearActiveUpgrade(baseConfig)
+            _isSavingControls.value = false
+            result.fold(
+                onSuccess = {
+                    _controlsMessage.value = "Cleared active upgrade prompt from all devices."
+                },
+                onFailure = { err ->
+                    _controlsMessage.value = err.localizedMessage ?: "Failed to clear upgrade prompt."
+                }
+            )
+        }
+    }
+
+    fun sendOneTapUpgrade(
+        baseConfig: LiveConfig,
+        updateUrl: String,
+        versionName: String,
+        upgradeMessage: String,
+        forceUpgrade: Boolean,
+    ) {
+        if (!_isUnlocked.value || _isSavingControls.value) return
+        _isSavingControls.value = true
+        _controlsMessage.value = null
+        viewModelScope.launch {
+            val result = liveConfigRepository.sendOneTapUpgrade(
+                baseConfig = baseConfig,
+                updateUrl = updateUrl,
+                versionName = versionName,
+                upgradeMessage = upgradeMessage,
+                forceUpgrade = forceUpgrade,
+            )
+            _isSavingControls.value = false
+            result.fold(
+                onSuccess = { updated ->
+                    _controlsMessage.value =
+                        "Upgrade v${updated.latestVersionName} sent! Other users now receive Reinstall VM Chat."
+                },
+                onFailure = { err ->
+                    _controlsMessage.value = err.localizedMessage ?: "Failed to send upgrade."
+                }
+            )
+        }
+    }
+
     companion object {
         fun factory(currentUserId: String) = viewModelFactory {
             initializer {

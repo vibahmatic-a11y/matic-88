@@ -1,6 +1,7 @@
 package com.example.ui.developer
 
 import android.content.Context
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,9 +15,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -42,6 +45,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.R
 import com.example.data.CloudChatMessage
 import com.example.data.CloudChatRoom
@@ -64,6 +68,9 @@ internal fun DevControlsTab(
     isSaving: Boolean,
     controlsMessage: String?,
     onSaveControls: (Boolean, String, Boolean, Boolean, Boolean) -> Unit,
+    onSendUpgrade: (updateUrl: String, versionName: String, upgradeMessage: String, forceUpgrade: Boolean) -> Unit = { _, _, _, _ -> },
+    onTestUpgradeUrl: (updateUrl: String) -> Unit = {},
+    onClearUpgrade: () -> Unit = {},
     onOpenLivePush: () -> Unit,
 ) {
     var maintMode by remember(liveConfig) { mutableStateOf(liveConfig.maintenanceMode) }
@@ -71,6 +78,28 @@ internal fun DevControlsTab(
     var forceUpdate by remember(liveConfig) { mutableStateOf(liveConfig.forceUpdate) }
     var callsEnabled by remember(liveConfig) { mutableStateOf(liveConfig.callsEnabled) }
     var shopEnabled by remember(liveConfig) { mutableStateOf(liveConfig.shopEnabled) }
+
+    val isBrokenRenderPlaceholder = remember(liveConfig.updateUrl, liveConfig.serverBaseUrl) {
+        val u = liveConfig.updateUrl.trim().lowercase()
+        u == "${liveConfig.serverBaseUrl.trimEnd('/').lowercase()}/vmchat.apk" ||
+            u == "https://vm-chat-sever.onrender.com/vmchat.apk"
+    }
+    val defaultUpgradeUrl = remember(liveConfig.updateUrl, isBrokenRenderPlaceholder) {
+        liveConfig.updateUrl.takeIf { it.startsWith("https://") && !isBrokenRenderPlaceholder }.orEmpty()
+    }
+    var upgradeUrl by remember(liveConfig.updateUrl) { mutableStateOf(defaultUpgradeUrl) }
+    var upgradeVersionName by remember(liveConfig.latestVersionName) {
+        mutableStateOf(BuildConfig.VERSION_NAME)
+    }
+    var upgradeMessage by remember(liveConfig.announcementText) {
+        mutableStateOf(
+            liveConfig.announcementText.takeIf {
+                liveConfig.announcementTitle.equals("Reinstall VM Chat", ignoreCase = true)
+            } ?: "A new VM Chat upgrade is ready! Tap Reinstall VM Chat to download and install the latest build."
+        )
+    }
+    var upgradeForceRequired by remember(liveConfig.forceUpdate) { mutableStateOf(liveConfig.forceUpdate) }
+    var upgradeLocalError by remember { mutableStateOf<String?>(null) }
 
     Column(
         modifier = Modifier
@@ -82,9 +111,218 @@ internal fun DevControlsTab(
             Text(
                 text = controlsMessage,
                 style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.primary,
             )
         }
+
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("dev_send_upgrade_card"),
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
+        ) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.SystemUpdate,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(id = R.string.dev_send_upgrade_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = stringResource(id = R.string.dev_send_upgrade_subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                Text(
+                    text = "This device: v${BuildConfig.VERSION_NAME} (#${BuildConfig.VERSION_CODE}) · Live: v${liveConfig.latestVersionName} (#${liveConfig.latestVersionCode})",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold,
+                )
+
+                OutlinedTextField(
+                    value = upgradeUrl,
+                    onValueChange = {
+                        upgradeUrl = it.take(500)
+                        upgradeLocalError = null
+                    },
+                    label = { Text(stringResource(id = R.string.dev_upgrade_url_label)) },
+                    placeholder = { Text("https://drive.google.com/file/d/... or https://.../vmchat.apk") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("dev_upgrade_url_input"),
+                )
+
+                if (isBrokenRenderPlaceholder) {
+                    Text(
+                        text = stringResource(id = R.string.dev_upgrade_broken_warning, liveConfig.updateUrl),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                } else {
+                    Text(
+                        text = stringResource(id = R.string.dev_upgrade_url_hint),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = upgradeVersionName,
+                        onValueChange = { upgradeVersionName = it.take(32) },
+                        label = { Text(stringResource(id = R.string.dev_upgrade_version_label)) },
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(0.45f)
+                            .testTag("dev_upgrade_version_input"),
+                    )
+                    Row(
+                        modifier = Modifier
+                            .weight(0.55f)
+                            .align(Alignment.CenterVertically),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = stringResource(id = R.string.dev_upgrade_force_label),
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 6.dp),
+                        )
+                        Switch(
+                            checked = upgradeForceRequired,
+                            onCheckedChange = { upgradeForceRequired = it },
+                            modifier = Modifier.testTag("dev_upgrade_force_switch"),
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = upgradeMessage,
+                    onValueChange = { upgradeMessage = it.take(400) },
+                    label = { Text(stringResource(id = R.string.dev_upgrade_message_label)) },
+                    minLines = 2,
+                    maxLines = 3,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("dev_upgrade_message_input"),
+                )
+
+                if (!upgradeLocalError.isNullOrBlank()) {
+                    Text(
+                        text = upgradeLocalError.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        enabled = !isSaving,
+                        onClick = {
+                            val normalized = DeveloperDiagnostics.normalizeUpgradeDownloadUrl(upgradeUrl)
+                            if (!normalized.startsWith("https://")) {
+                                upgradeLocalError = "Paste a valid https:// APK download link first."
+                                return@OutlinedButton
+                            }
+                            upgradeUrl = normalized
+                            upgradeLocalError = null
+                            onTestUpgradeUrl(normalized)
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("dev_test_upgrade_url_button"),
+                    ) {
+                        Text(stringResource(id = R.string.dev_test_upgrade_url_action))
+                    }
+                    if (liveConfig.updateUrl.isNotBlank() || liveConfig.forceUpdate) {
+                        OutlinedButton(
+                            enabled = !isSaving,
+                            onClick = {
+                                upgradeLocalError = null
+                                onClearUpgrade()
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("dev_clear_upgrade_button"),
+                        ) {
+                            Text(stringResource(id = R.string.dev_clear_upgrade_action))
+                        }
+                    }
+                }
+
+                Button(
+                    enabled = !isSaving,
+                    onClick = {
+                        val normalized = DeveloperDiagnostics.normalizeUpgradeDownloadUrl(upgradeUrl)
+                        if (!normalized.startsWith("https://")) {
+                            upgradeLocalError = "Enter a valid https:// APK download link."
+                            return@Button
+                        }
+                        upgradeUrl = normalized
+                        upgradeLocalError = null
+                        onSendUpgrade(
+                            normalized,
+                            upgradeVersionName,
+                            upgradeMessage,
+                            upgradeForceRequired,
+                        )
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("dev_send_upgrade_button"),
+                ) {
+                    if (isSaving) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(modifier = Modifier.width(6.dp))
+                    } else {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Send,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+                    Text(
+                        text = stringResource(id = R.string.dev_send_upgrade_action),
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+        }
+
+        HorizontalDivider()
 
         DevSwitchRow(
             title = stringResource(id = R.string.dev_maintenance_mode_label),

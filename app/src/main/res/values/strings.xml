@@ -40,9 +40,9 @@
     <string name="auth_dialog_close">Close</string>
     <string name="auth_privacy_dialog_body">VM Chat stores your private profile strictly under your authenticated Firebase user ID with owner-only Cloud Firestore security rules. Messages, media downloads, and payment portal settings never leave your private account controls.</string>
     <string name="auth_terms_dialog_body">By signing in with Google or Phone SMS verification, you agree to use VM Chat messaging, group rooms, WebRTC calls, and VM SHOP UG responsibly in accordance with applicable laws and respectful community standards.</string>
-    <string name="live_update_title">VM Chat v%1$s available</string>
-    <string name="live_update_subtitle">Tap Update to install the latest release.</string>
-    <string name="live_update_action">Update</string>
+    <string name="live_update_title">Reinstall VM Chat (v%1$s)</string>
+    <string name="live_update_subtitle">New upgrade ready. Tap Reinstall VM Chat to install.</string>
+    <string name="live_update_action">Reinstall VM Chat</string>
     <string name="live_announcement_dismiss">Dismiss notice</string>
     <string name="admin_live_push_label">Live Push</string>
     <string name="admin_live_dialog_title">Push Live Update to Phones</string>
@@ -175,4 +175,20 @@
     <string name="vm_video_tracks_title">Audio &amp; Subtitle Tracks</string>
     <string name="vm_video_load_subtitle">Load Subtitle File (.srt / .vtt / .ass / .ssa)</string>
     <string name="vm_video_sleep_title">Sleep Timer</string>
+    <string name="dev_send_upgrade_title">Send App Upgrade</string>
+    <string name="dev_send_upgrade_subtitle">Push a live upgrade so other users receive Reinstall VM Chat and can install the new APK.</string>
+    <string name="dev_send_upgrade_action">Send Upgrade</string>
+    <string name="dev_test_upgrade_url_action">Test Link</string>
+    <string name="dev_clear_upgrade_action">Clear Active</string>
+    <string name="dev_upgrade_url_label">APK / Release HTTPS link</string>
+    <string name="dev_upgrade_url_hint">Upload app-debug.apk to Google Drive (Anyone with link), Dropbox, or a public host and paste the https:// link here.</string>
+    <string name="dev_upgrade_broken_warning">Active link (%1$s) failed with 404 Not Found. Paste a working APK download link or tap Clear Active.</string>
+    <string name="dev_upgrade_version_label">New version</string>
+    <string name="dev_upgrade_message_label">Upgrade notice to users</string>
+    <string name="dev_upgrade_force_label">Require Reinstall (Block Old APK)</string>
+    <string name="reinstall_dialog_title">Reinstall VM Chat (v%1$s)</string>
+    <string name="reinstall_dialog_default_body">A new VM Chat upgrade is ready! Tap Reinstall VM Chat below to download and install the newest version.</string>
+    <string name="reinstall_dialog_action">Reinstall VM Chat</string>
+    <string name="reinstall_dialog_copy_link">Copy Link</string>
+    <string name="reinstall_dialog_later">Later</string>
 </resources>

@@ -233,6 +233,14 @@ internal fun DeveloperConsoleDialog(
         tickerScroll: Boolean,
         tickerSpeed: Long,
     ) -> Unit = { _, _, _, _, _, _, _, _ -> },
+    onSendUpgrade: (
+        updateUrl: String,
+        versionName: String,
+        upgradeMessage: String,
+        forceUpgrade: Boolean,
+    ) -> Unit = { _, _, _, _ -> },
+    onTestUpgradeUrl: (updateUrl: String) -> Unit = {},
+    onClearUpgrade: () -> Unit = {},
     onOpenLivePush: () -> Unit,
     onRefreshUsers: () -> Unit,
     onRefreshActivity: () -> Unit = {},
@@ -356,6 +364,9 @@ internal fun DeveloperConsoleDialog(
                             isSaving = isSavingControls,
                             controlsMessage = controlsMessage,
                             onSaveControls = onSaveControls,
+                            onSendUpgrade = onSendUpgrade,
+                            onTestUpgradeUrl = onTestUpgradeUrl,
+                            onClearUpgrade = onClearUpgrade,
                             onOpenLivePush = onOpenLivePush,
                         )
                         1 -> DevTextBroadcastTab(

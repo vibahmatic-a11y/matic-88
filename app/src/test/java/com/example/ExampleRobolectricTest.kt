@@ -26,12 +26,14 @@ import com.example.data.computeEmailHash
 import com.example.data.computePhoneHashes
 import com.example.ui.auth.AuthScreen
 import com.example.ui.auth.normalizePhoneToE164
+import com.example.ui.developer.DevControlsTab
 import com.example.ui.developer.DevTextBroadcastTab
 import com.example.ui.developer.DevUsersTab
 import com.example.ui.developer.DeveloperBlockingGateScreen
 import com.example.ui.developer.DeveloperPasswordDialog
 import com.example.ui.developer.LiveTickerBroadcastBar
 import com.example.ui.liveconfig.LiveConfigBanners
+import com.example.ui.liveconfig.ReinstallVmChatUpgradeDialog
 import com.example.ui.liveconfig.SupportVmChatDialog
 import com.example.ui.theme.VmChatTheme
 import com.example.ui.video.VmVideoLibraryScreen
@@ -808,4 +810,171 @@ class ExampleRobolectricTest {
             com.example.ui.auth.GoogleAuthCoordinator.uiState.value is com.example.ui.auth.GoogleSignInUiState.Idle
         )
     }
+
+    @Test
+    fun `presence receipts async bridge and arcade spinner games are properly wired`() {
+        val now = Timestamp.now()
+        val peer = DirectoryUser(
+            userId = "peer_1",
+            displayName = "Alex",
+            username = "alex",
+            online = true,
+            lastSeen = now,
+        )
+        val peerJson = peer.toJsonObject()
+        assertTrue(peerJson.optBoolean("online"))
+        assertTrue(peerJson.optLong("lastSeen") > 0L)
+
+        val stalePeer = DirectoryUser(
+            userId = "peer_2",
+            displayName = "Pat",
+            username = "pat",
+            online = true,
+            lastSeen = Timestamp(1_600_000_000L, 0),
+        )
+        assertFalse(stalePeer.toJsonObject().optBoolean("online"))
+
+        val room = CloudChatRoom(
+            id = "dm_1",
+            chatId = "dm_1",
+            type = "direct",
+            memberIds = listOf("me", "peer_1"),
+            deliveredAt = mapOf("peer_1" to now),
+            readAt = mapOf("peer_1" to now),
+        )
+        val roomJson = room.toJsonObject()
+        assertTrue(roomJson.getJSONObject("deliveredAt").optLong("peer_1") > 0L)
+        assertTrue(roomJson.getJSONObject("readAt").optLong("peer_1") > 0L)
+
+        val declaredNames = VmChatAndroidBridge::class.java.declaredMethods
+            .filter { it.isAnnotationPresent(JavascriptInterface::class.java) }
+            .map { it.name }
+            .toSet()
+        assertTrue(declaredNames.contains("sendChatMessageAsync"))
+        assertTrue(declaredNames.contains("markChatRead"))
+        assertTrue(declaredNames.contains("setReadReceiptsEnabled"))
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val html = context.assets.open("www/VM-Chat.html").bufferedReader().use { it.readText() }
+        assertTrue(html.contains("Royal Tiger Spinner"))
+        assertTrue(html.contains("Soccer Grand Prix Spinner"))
+        assertTrue(html.contains("sendChatMessageAsync"))
+        assertTrue(html.contains("markChatRead"))
+    }
+
+    @Test
+    fun `developer send upgrade card rejects broken placeholder and wires test clear send`() {
+        assertEquals(
+            "https://www.dropbox.com/scl/fi/abc/vmchat.apk?dl=1",
+            com.example.data.DeveloperDiagnostics.normalizeUpgradeDownloadUrl(
+                "https://www.dropbox.com/scl/fi/abc/vmchat.apk?dl=0"
+            )
+        )
+
+        var sentUrl = ""
+        var sentVersion = ""
+        var sentMessage = ""
+        var sentForce = false
+        var testedUrl = ""
+        var cleared = false
+
+        val config = LiveConfig(
+            latestVersionCode = 5L,
+            latestVersionName = "1.4",
+            updateUrl = "https://drive.google.com/file/d/abc123/view?usp=sharing",
+            serverBaseUrl = "https://vm-chat-sever.onrender.com",
+            announcementTitle = "Reinstall VM Chat",
+            announcementText = "Tap Reinstall VM Chat to install v1.4.",
+            forceUpdate = false,
+        )
+
+        composeTestRule.setContent {
+            VmChatTheme {
+                DevControlsTab(
+                    liveConfig = config,
+                    isSaving = false,
+                    controlsMessage = null,
+                    onSaveControls = { _, _, _, _, _ -> },
+                    onSendUpgrade = { url, ver, msg, force ->
+                        sentUrl = url
+                        sentVersion = ver
+                        sentMessage = msg
+                        sentForce = force
+                    },
+                    onTestUpgradeUrl = { url -> testedUrl = url },
+                    onClearUpgrade = { cleared = true },
+                    onOpenLivePush = {},
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("dev_send_upgrade_card").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("dev_upgrade_url_input").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("dev_upgrade_version_input").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("dev_upgrade_force_switch").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("dev_upgrade_message_input").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("dev_test_upgrade_url_button").performScrollTo().assertIsDisplayed().performClick()
+        assertEquals("https://drive.google.com/file/d/abc123/view?usp=sharing", testedUrl)
+        composeTestRule.onNodeWithTag("dev_clear_upgrade_button").performScrollTo().assertIsDisplayed().performClick()
+        assertTrue(cleared)
+        composeTestRule.onNodeWithTag("dev_send_upgrade_button").performScrollTo().assertIsDisplayed().performClick()
+        assertEquals("https://drive.google.com/file/d/abc123/view?usp=sharing", sentUrl)
+        assertEquals(BuildConfig.VERSION_NAME, sentVersion)
+        assertEquals("Tap Reinstall VM Chat to install v1.4.", sentMessage)
+        assertFalse(sentForce)
+    }
+
+    @Test
+    fun `broken render placeholder url triggers clear option instead of resending 404 link`() {
+        var sentCount = 0
+        val brokenConfig = LiveConfig(
+            latestVersionCode = 5L,
+            latestVersionName = "1.4",
+            updateUrl = "https://vm-chat-sever.onrender.com/vmchat.apk",
+            serverBaseUrl = "https://vm-chat-sever.onrender.com",
+        )
+        composeTestRule.setContent {
+            VmChatTheme {
+                DevControlsTab(
+                    liveConfig = brokenConfig,
+                    isSaving = false,
+                    controlsMessage = null,
+                    onSaveControls = { _, _, _, _, _ -> },
+                    onSendUpgrade = { _, _, _, _ -> sentCount++ },
+                    onOpenLivePush = {},
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("dev_clear_upgrade_button").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("dev_send_upgrade_button").performScrollTo().assertIsDisplayed().performClick()
+        assertEquals(0, sentCount)
+    }
+
+    @Test
+    fun `reinstall vm chat dialog shows upgrade action and later dismissal`() {
+        var dismissed = false
+        val upgradeConfig = LiveConfig(
+            latestVersionCode = 99L,
+            latestVersionName = "2.5",
+            updateUrl = "https://github.com/vibahmatic-a11y/matic-88/releases/latest",
+            announcementTitle = "Reinstall VM Chat",
+            announcementText = "New VM Chat upgrade ready!",
+            forceUpdate = false,
+        )
+        composeTestRule.setContent {
+            VmChatTheme {
+                ReinstallVmChatUpgradeDialog(
+                    config = upgradeConfig,
+                    onDismiss = { dismissed = true },
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("reinstall_vm_chat_dialog").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("reinstall_vm_chat_confirm_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("reinstall_vm_chat_later_button").assertIsDisplayed().performClick()
+        assertTrue(dismissed)
+    }
 }
+

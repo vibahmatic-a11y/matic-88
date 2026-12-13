@@ -14,6 +14,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.ServerTimestamp
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -24,7 +25,9 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Date
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 internal fun buildDirectPairKey(uidA: String, uidB: String): String {
     return listOf(uidA.trim(), uidB.trim()).sorted().joinToString("_")
@@ -65,6 +68,8 @@ data class DirectoryUser(
     val discoverable: Boolean = true,
     val emailHash: String = "",
     val phoneHashes: List<String> = emptyList(),
+    val online: Boolean = false,
+    @ServerTimestamp val lastSeen: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
@@ -73,6 +78,8 @@ data class DirectoryUser(
         val resolvedColor = avatarColor.ifBlank { pickDirectoryAvatarColor(uid) }
         val createdMs = createdAt?.toDate()?.time ?: 0L
         val updatedMs = updatedAt?.toDate()?.time ?: createdMs
+        val lastSeenMs = lastSeen?.toDate()?.time ?: updatedMs
+        val isOnlineFresh = online && (lastSeenMs == 0L || (System.currentTimeMillis() - lastSeenMs) <= 180_000L)
         return JSONObject().apply {
             put("uid", uid)
             put("displayName", displayName.ifBlank { "VM User" })
@@ -84,11 +91,30 @@ data class DirectoryUser(
             put("discoverable", discoverable)
             put("emailHash", emailHash)
             put("phoneHashes", JSONArray(phoneHashes))
-            put("online", false)
+            put("online", isOnlineFresh)
+            put("lastSeen", lastSeenMs)
             put("createdAt", createdMs)
             put("updatedAt", updatedMs)
         }
     }
+}
+
+private fun rawTimestampMillis(value: Any?): Long = when (value) {
+    is Timestamp -> value.toDate().time
+    is Date -> value.time
+    is Number -> value.toLong()
+    else -> 0L
+}
+
+private fun timestampMapToJson(raw: Map<String, Any>): JSONObject {
+    val obj = JSONObject()
+    for ((k, v) in raw) {
+        val ms = rawTimestampMillis(v)
+        if (ms > 0L) {
+            obj.put(k, ms)
+        }
+    }
+    return obj
 }
 
 @Keep
@@ -109,6 +135,8 @@ data class CloudChatRoom(
     val lastMessageText: String = "",
     val lastMessageType: String = "",
     @ServerTimestamp val lastMessageAt: Timestamp? = null,
+    val deliveredAt: Map<String, Any> = emptyMap(),
+    val readAt: Map<String, Any> = emptyMap(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
@@ -118,6 +146,10 @@ data class CloudChatRoom(
         val created = createdAt?.toDate()?.time ?: 0L
         return maxOf(lastMsg, updated, created)
     }
+
+    fun deliveredAtMs(uid: String): Long = rawTimestampMillis(deliveredAt[uid])
+
+    fun readAtMs(uid: String): Long = rawTimestampMillis(readAt[uid])
 
     fun toJsonObject(): JSONObject {
         val resolvedId = chatId.ifBlank { id }
@@ -141,6 +173,8 @@ data class CloudChatRoom(
             put("lastMessageIv", "plain")
             put("lastMessageType", lastMessageType)
             put("lastMessageAt", lastMsgMs)
+            put("deliveredAt", timestampMapToJson(deliveredAt))
+            put("readAt", timestampMapToJson(readAt))
             put("createdAt", createdMs)
             put("updatedAt", updatedMs)
         }
@@ -194,6 +228,11 @@ class VmChatSocialRepository(
         )
     )
 
+    private val cachedRoomsById = ConcurrentHashMap<String, CloudChatRoom>()
+    private val cachedDisplayNamesByUid = ConcurrentHashMap<String, String>()
+    private val lastMarkedDeliveredByChat = ConcurrentHashMap<String, Long>()
+    private val lastMarkedReadByChat = ConcurrentHashMap<String, Long>()
+
     private fun requireUid(): String {
         val uid = auth.currentUser?.uid
         check(!uid.isNullOrBlank()) { "User must be signed in before accessing chats." }
@@ -214,6 +253,12 @@ class VmChatSocialRepository(
                                 DirectoryUser::class.java,
                                 DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                             )
+                        }
+                        .onEach { dir ->
+                            val duid = dir.userId.ifBlank { dir.id }.trim()
+                            if (duid.isNotEmpty() && dir.displayName.isNotBlank()) {
+                                cachedDisplayNamesByUid[duid] = dir.displayName.trim()
+                            }
                         }
                         .sortedBy { it.displayName.lowercase() }
                 }
@@ -245,6 +290,12 @@ class VmChatSocialRepository(
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                     )
                 }
+                .onEach { dir ->
+                    val duid = dir.userId.ifBlank { dir.id }.trim()
+                    if (duid.isNotEmpty() && dir.displayName.isNotBlank()) {
+                        cachedDisplayNamesByUid[duid] = dir.displayName.trim()
+                    }
+                }
                 .sortedBy { it.displayName.lowercase() }
             Result.success(list)
         } catch (e: CancellationException) {
@@ -270,6 +321,12 @@ class VmChatSocialRepository(
                                 CloudChatRoom::class.java,
                                 DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                             )
+                        }
+                        .onEach { room ->
+                            val rid = room.chatId.ifBlank { room.id }.trim()
+                            if (rid.isNotEmpty()) {
+                                cachedRoomsById[rid] = room
+                            }
                         }
                         .sortedByDescending { it.sortTimestampMs() }
                 }
@@ -495,17 +552,38 @@ class VmChatSocialRepository(
             val uid = requireUid()
             val currentUser = auth.currentUser
             val chatRef = db.collection("chats").document(cleanChatId)
-            val chatDoc = chatRef.get().await()
-            val chatRoom = chatDoc.toObject(
-                CloudChatRoom::class.java,
-                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-            ) ?: error("Chat room not found.")
+
+            val cachedRoom = cachedRoomsById[cleanChatId]
+            val chatRoom = if (cachedRoom != null && cachedRoom.memberIds.contains(uid)) {
+                cachedRoom
+            } else {
+                val cachedDoc = try {
+                    chatRef.get(Source.CACHE).await()
+                } catch (_: Exception) {
+                    null
+                }
+                val fromCache = cachedDoc?.toObject(
+                    CloudChatRoom::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )
+                if (fromCache != null && fromCache.memberIds.contains(uid)) {
+                    cachedRoomsById[cleanChatId] = fromCache
+                    fromCache
+                } else {
+                    val fetched = chatRef.get().await().toObject(
+                        CloudChatRoom::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ) ?: error("Chat room not found.")
+                    cachedRoomsById[cleanChatId] = fetched
+                    fetched
+                }
+            }
 
             val memberIds = chatRoom.memberIds
             check(memberIds.contains(uid)) { "Not a member of this chat." }
 
-            val myDirName = try {
-                db.collection("user_directory").document(uid).get().await().getString("displayName")
+            val myDirName = cachedDisplayNamesByUid[uid] ?: try {
+                db.collection("user_directory").document(uid).get(Source.CACHE).await().getString("displayName")
             } catch (_: Exception) {
                 null
             }
@@ -516,6 +594,9 @@ class VmChatSocialRepository(
                     ?: currentUser?.phoneNumber?.takeLast(4)?.let { "VM $it" }
                     ?: "VM User"
                 ).take(80)
+            if (senderName.isNotBlank() && senderName != "VM User") {
+                cachedDisplayNamesByUid[uid] = senderName
+            }
 
             val allowedTypes = setOf(
                 "text", "image", "video", "audio", "audio_clip", "file", "poll", "event", "sticker", "system"
@@ -534,6 +615,16 @@ class VmChatSocialRepository(
                 ""
             }
 
+            val safePreview = previewText.trim().take(2000).ifBlank {
+                when (safeType) {
+                    "image" -> "📷 Photo"
+                    "video" -> "🎬 Video"
+                    "audio", "audio_clip" -> "🎤 Voice note"
+                    "file" -> "📎 File"
+                    else -> "Message"
+                }
+            }
+
             val messageId = buildMessageId()
             val msgPayload = mapOf<String, Any>(
                 "messageId" to messageId,
@@ -549,37 +640,23 @@ class VmChatSocialRepository(
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp(),
             )
+            val chatPreviewUpdate = mapOf<String, Any>(
+                "lastSenderId" to uid,
+                "lastSenderName" to senderName,
+                "lastMessageText" to safePreview,
+                "lastMessageType" to safeType.take(32),
+                "lastMessageAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+
             val msgRef = chatRef.collection("messages").document(messageId)
-            msgRef.set(msgPayload).await()
+            val batch = db.batch()
+            batch.set(msgRef, msgPayload)
+            batch.update(chatRef, chatPreviewUpdate)
+            batch.commit().await()
 
-            val safePreview = previewText.trim().take(2000).ifBlank {
-                when (safeType) {
-                    "image" -> "📷 Photo"
-                    "video" -> "🎬 Video"
-                    "audio", "audio_clip" -> "🎤 Voice note"
-                    "file" -> "📎 File"
-                    else -> "Message"
-                }
-            }
-            chatRef.update(
-                mapOf(
-                    "lastSenderId" to uid,
-                    "lastSenderName" to senderName,
-                    "lastMessageText" to safePreview,
-                    "lastMessageType" to safeType.take(32),
-                    "lastMessageAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                )
-            ).await()
-
-            val savedMsg = try {
-                msgRef.get().await().toObject(
-                    CloudChatMessage::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                )
-            } catch (_: Exception) {
-                null
-            } ?: CloudChatMessage(
+            val localTs = Timestamp.now()
+            val savedMsg = CloudChatMessage(
                 id = messageId,
                 messageId = messageId,
                 chatId = cleanChatId,
@@ -591,6 +668,8 @@ class VmChatSocialRepository(
                 mediaUrl = safeMediaUrl,
                 viewOnce = viewOnce,
                 deletedForAll = false,
+                createdAt = localTs,
+                updatedAt = localTs,
             )
             Result.success(savedMsg)
         } catch (e: CancellationException) {
@@ -598,6 +677,73 @@ class VmChatSocialRepository(
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, path)
             Result.failure(e)
+        }
+    }
+
+    suspend fun updateMyPresence(online: Boolean) {
+        val uid = auth.currentUser?.uid?.takeIf { it.isNotBlank() } ?: return
+        try {
+            db.collection("user_directory").document(uid).update(
+                mapOf(
+                    "online" to online,
+                    "lastSeen" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        }
+    }
+
+    suspend fun markChatsDeliveredIfNeeded(rooms: List<CloudChatRoom>, userId: String) {
+        val uid = auth.currentUser?.uid?.takeIf { it.isNotBlank() && it == userId } ?: return
+        for (room in rooms) {
+            val rid = room.chatId.ifBlank { room.id }.trim()
+            if (rid.isEmpty() || room.lastSenderId.isBlank() || room.lastSenderId == uid) continue
+            val msgMs = room.lastMessageAt?.toDate()?.time ?: room.updatedAt?.toDate()?.time ?: 0L
+            if (msgMs <= 0L) continue
+            val existingDelivered = room.deliveredAtMs(uid)
+            val cachedMarked = lastMarkedDeliveredByChat[rid] ?: 0L
+            if (existingDelivered >= msgMs || cachedMarked >= msgMs) continue
+            lastMarkedDeliveredByChat[rid] = msgMs
+            try {
+                db.collection("chats").document(rid)
+                    .update("deliveredAt.$uid", FieldValue.serverTimestamp())
+                    .await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                lastMarkedDeliveredByChat.remove(rid)
+            }
+        }
+    }
+
+    suspend fun markChatRead(chatId: String) {
+        val cleanId = chatId.trim()
+        if (cleanId.isEmpty() || cleanId.startsWith("saved_")) return
+        val uid = auth.currentUser?.uid?.takeIf { it.isNotBlank() } ?: return
+        val room = cachedRoomsById[cleanId]
+        val latestMsgMs = room?.lastMessageAt?.toDate()?.time ?: room?.updatedAt?.toDate()?.time ?: 0L
+        if (room != null && latestMsgMs > 0L) {
+            val existingRead = room.readAtMs(uid)
+            val cachedRead = lastMarkedReadByChat[cleanId] ?: 0L
+            if (existingRead >= latestMsgMs && cachedRead >= latestMsgMs) return
+        }
+        val stamp = maxOf(latestMsgMs, System.currentTimeMillis())
+        lastMarkedReadByChat[cleanId] = stamp
+        lastMarkedDeliveredByChat[cleanId] = stamp
+        try {
+            db.collection("chats").document(cleanId).update(
+                mapOf(
+                    "deliveredAt.$uid" to FieldValue.serverTimestamp(),
+                    "readAt.$uid" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            lastMarkedReadByChat.remove(cleanId)
         }
     }
 
@@ -641,8 +787,8 @@ class VmChatSocialRepository(
         val docRef = db.collection("user_activity").document(uid)
         val path = "user_activity/$uid"
         try {
-            val dirName = try {
-                db.collection("user_directory").document(uid).get().await().getString("displayName")
+            val dirName = cachedDisplayNamesByUid[uid] ?: try {
+                db.collection("user_directory").document(uid).get(Source.CACHE).await().getString("displayName")
             } catch (_: Exception) {
                 null
             }
@@ -659,7 +805,12 @@ class VmChatSocialRepository(
             val cleanTarget = activeTargetName.trim().take(80)
             val cleanPreview = if (isTyping) typingPreview.trim().take(200) else ""
 
-            val exists = docRef.get().await().exists()
+            val cachedExists = try {
+                docRef.get(Source.CACHE).await().exists()
+            } catch (_: Exception) {
+                false
+            }
+            val exists = if (cachedExists) true else docRef.get().await().exists()
             if (!exists) {
                 docRef.set(
                     mapOf(

@@ -128,6 +128,8 @@ service cloud.firestore {
              (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 90000 && (data.photoUrl == '' || data.photoUrl.matches('^https://.*') || data.photoUrl.matches('^data:image/.*')))) &&
              (!('emailHash' in data) || (data.emailHash is string && (data.emailHash == '' || isValidSha256Hex(data.emailHash)))) &&
              (!('phoneHashes' in data) || isValidPhoneHashList(data.phoneHashes)) &&
+             (!('online' in data) || data.online is bool) &&
+             (!('lastSeen' in data) || (data.lastSeen is timestamp && data.lastSeen <= request.time)) &&
              data.createdAt is timestamp &&
              data.createdAt <= request.time &&
              (!('updatedAt' in data) || (data.updatedAt is timestamp && data.updatedAt <= request.time));
@@ -154,6 +156,8 @@ service cloud.firestore {
              (!('lastMessageText' in data) || (data.lastMessageText is string && data.lastMessageText.size() <= 2000)) &&
              (!('lastMessageType' in data) || (data.lastMessageType is string && data.lastMessageType.size() <= 32)) &&
              (!('lastMessageAt' in data) || (data.lastMessageAt is timestamp && data.lastMessageAt <= request.time)) &&
+             (!('deliveredAt' in data) || (data.deliveredAt is map && data.deliveredAt.size() <= 50)) &&
+             (!('readAt' in data) || (data.readAt is map && data.readAt.size() <= 50)) &&
              data.createdAt is timestamp &&
              data.createdAt <= request.time &&
              (!('updatedAt' in data) || (data.updatedAt is timestamp && data.updatedAt <= request.time));
@@ -219,7 +223,7 @@ service cloud.firestore {
                        isValidId(userId) &&
                        (isOwner(userId) || isVerifiedAdmin()) &&
                        incoming().keys().hasAll(['userId', 'displayName', 'username', 'discoverable', 'createdAt']) &&
-                       incoming().keys().hasOnly(['userId', 'displayName', 'username', 'about', 'avatarColor', 'photoUrl', 'discoverable', 'emailHash', 'phoneHashes', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'username', 'about', 'avatarColor', 'photoUrl', 'discoverable', 'emailHash', 'phoneHashes', 'online', 'lastSeen', 'createdAt', 'updatedAt']) &&
                        isValidUserDirectory(incoming(), userId);
 
       allow update: if isSignedIn() &&
@@ -228,7 +232,7 @@ service cloud.firestore {
                        isValidUserDirectory(incoming(), userId) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'username', 'about', 'avatarColor', 'photoUrl', 'discoverable', 'emailHash', 'phoneHashes', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'username', 'about', 'avatarColor', 'photoUrl', 'discoverable', 'emailHash', 'phoneHashes', 'online', 'lastSeen', 'updatedAt']);
 
       allow delete: if isValidId(userId) && isOwner(userId);
     }
@@ -283,7 +287,7 @@ service cloud.firestore {
       allow create: if isSignedIn() &&
                        isValidId(chatId) &&
                        incoming().keys().hasAll(['chatId', 'type', 'title', 'createdBy', 'memberIds', 'adminIds', 'createdAt']) &&
-                       incoming().keys().hasOnly(['chatId', 'type', 'title', 'description', 'avatarColor', 'createdBy', 'memberIds', 'adminIds', 'directPairKey', 'lastSenderId', 'lastSenderName', 'lastMessageText', 'lastMessageType', 'lastMessageAt', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['chatId', 'type', 'title', 'description', 'avatarColor', 'createdBy', 'memberIds', 'adminIds', 'directPairKey', 'lastSenderId', 'lastSenderName', 'lastMessageText', 'lastMessageType', 'lastMessageAt', 'deliveredAt', 'readAt', 'createdAt', 'updatedAt']) &&
                        incoming().createdBy == request.auth.uid &&
                        request.auth.uid in incoming().memberIds &&
                        request.auth.uid in incoming().adminIds &&
@@ -302,7 +306,28 @@ service cloud.firestore {
                           (!('lastSenderId' in incoming()) || incoming().lastSenderId == request.auth.uid)) ||
                          (existing().type != 'direct' &&
                           request.auth.uid in existing().adminIds &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'avatarColor', 'memberIds', 'adminIds', 'updatedAt']))
+                          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'avatarColor', 'memberIds', 'adminIds', 'updatedAt'])) ||
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['deliveredAt', 'readAt', 'updatedAt']) &&
+                          (
+                            !incoming().diff(existing()).affectedKeys().hasAny(['deliveredAt']) ||
+                            (
+                              ((!('deliveredAt' in existing()) || existing().deliveredAt == null)
+                                ? incoming().deliveredAt.keys().hasOnly([request.auth.uid])
+                                : incoming().deliveredAt.diff(existing().deliveredAt).affectedKeys().hasOnly([request.auth.uid])) &&
+                              incoming().deliveredAt[request.auth.uid] is timestamp &&
+                              incoming().deliveredAt[request.auth.uid] <= request.time
+                            )
+                          ) &&
+                          (
+                            !incoming().diff(existing()).affectedKeys().hasAny(['readAt']) ||
+                            (
+                              ((!('readAt' in existing()) || existing().readAt == null)
+                                ? incoming().readAt.keys().hasOnly([request.auth.uid])
+                                : incoming().readAt.diff(existing().readAt).affectedKeys().hasOnly([request.auth.uid])) &&
+                              incoming().readAt[request.auth.uid] is timestamp &&
+                              incoming().readAt[request.auth.uid] <= request.time
+                            )
+                          ))
                        );
 
       allow delete: if false;

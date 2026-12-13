@@ -1,5 +1,8 @@
 package com.example.ui.liveconfig
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.widget.Toast
 import androidx.core.net.toUri
@@ -60,6 +63,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.BuildConfig
 import com.example.R
+import com.example.data.DeveloperDiagnostics
 import com.example.data.LiveConfig
 import com.example.data.LiveConfigRepository
 import com.google.firebase.firestore.FirebaseFirestore
@@ -84,6 +88,9 @@ class LiveConfigViewModel(
     private val _dismissedText = MutableStateFlow(repository.getDismissedAnnouncementText())
     val dismissedAnnouncementText: StateFlow<String> = _dismissedText.asStateFlow()
 
+    private val _dismissedUpgradeCode = MutableStateFlow(repository.getDismissedUpgradeVersionCode())
+    val dismissedUpgradeVersionCode: StateFlow<Long> = _dismissedUpgradeCode.asStateFlow()
+
     private val _isPublishing = MutableStateFlow(false)
     val isPublishing: StateFlow<Boolean> = _isPublishing.asStateFlow()
 
@@ -93,6 +100,11 @@ class LiveConfigViewModel(
     fun dismissAnnouncement(text: String) {
         repository.setDismissedAnnouncementText(text)
         _dismissedText.value = text
+    }
+
+    fun dismissUpgradePrompt(versionCode: Long) {
+        repository.setDismissedUpgradeVersionCode(versionCode)
+        _dismissedUpgradeCode.value = versionCode
     }
 
     fun clearPublishMessage() {
@@ -160,6 +172,7 @@ internal fun LiveConfigBanners(
     onOpenAdminEditor: () -> Unit,
     onOpenDeveloperConsole: () -> Unit = {},
     onOpenSupportDialog: () -> Unit = {},
+    onOpenReinstallDialog: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -212,16 +225,10 @@ internal fun LiveConfigBanners(
                     Spacer(modifier = Modifier.width(8.dp))
                     Button(
                         onClick = {
-                            try {
-                                context.startActivity(
-                                    Intent(Intent.ACTION_VIEW, config.updateUrl.toUri())
-                                )
-                            } catch (_: Exception) {
-                                Toast.makeText(
-                                    context,
-                                    "Could not open update link.",
-                                    Toast.LENGTH_SHORT
-                                ).show()
+                            if (onOpenReinstallDialog != null) {
+                                onOpenReinstallDialog()
+                            } else {
+                                openUpgradeUrl(context, config.updateUrl)
                             }
                         },
                         modifier = Modifier
@@ -577,3 +584,119 @@ internal fun AdminLiveConfigDialog(
         },
     )
 }
+
+internal fun openUpgradeUrl(context: Context, updateUrl: String) {
+    val cleanUrl = DeveloperDiagnostics.normalizeUpgradeDownloadUrl(updateUrl)
+    if (!cleanUrl.startsWith("https://")) {
+        Toast.makeText(context, "Upgrade link is not configured yet.", Toast.LENGTH_SHORT).show()
+        return
+    }
+    try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, cleanUrl.toUri()))
+    } catch (_: Exception) {
+        Toast.makeText(context, "Could not open upgrade link.", Toast.LENGTH_SHORT).show()
+    }
+}
+
+@Composable
+internal fun ReinstallVmChatUpgradeDialog(
+    config: LiveConfig,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    AlertDialog(
+        onDismissRequest = {
+            if (!config.isForceUpdateRequired(BuildConfig.VERSION_CODE)) {
+                onDismiss()
+            }
+        },
+        modifier = Modifier.testTag("reinstall_vm_chat_dialog"),
+        icon = {
+            Icon(
+                imageVector = Icons.Filled.SystemUpdate,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(34.dp),
+            )
+        },
+        title = {
+            Text(
+                text = stringResource(id = R.string.reinstall_dialog_title, config.latestVersionName),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = config.announcementText.ifBlank {
+                        stringResource(id = R.string.reinstall_dialog_default_body)
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = config.updateUrl,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(10.dp),
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { openUpgradeUrl(context, config.updateUrl) },
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("reinstall_vm_chat_confirm_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.SystemUpdate,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = stringResource(id = R.string.reinstall_dialog_action),
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(
+                    onClick = {
+                        val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        cb?.setPrimaryClip(ClipData.newPlainText("VM Chat Upgrade Link", config.updateUrl))
+                        Toast.makeText(context, "Upgrade link copied.", Toast.LENGTH_SHORT).show()
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text(stringResource(id = R.string.reinstall_dialog_copy_link))
+                }
+                if (!config.isForceUpdateRequired(BuildConfig.VERSION_CODE)) {
+                    TextButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("reinstall_vm_chat_later_button"),
+                    ) {
+                        Text(stringResource(id = R.string.reinstall_dialog_later))
+                    }
+                }
+            }
+        },
+    )
+}
+

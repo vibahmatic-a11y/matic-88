@@ -714,4 +714,89 @@ test("UserActivity & Admin Moderation: owners write their own activity; only ver
   await assertSucceeds(adminDb.collection("chats").limit(100).get());
 });
 
+test("UserDirectory presence and Chat delivery/read receipts: owner presence & self-keyed receipts succeed, spoofing fails", async () => {
+  const created = new Date(Date.now() - 5000);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore(DATABASE_ID);
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore(DATABASE_ID);
+  const carolDb = testEnv.authenticatedContext("carol_vm_789").firestore(DATABASE_ID);
+
+  await assertSucceeds(
+    aliceDb.collection("user_directory").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Alice VM",
+      username: "alice_vm",
+      discoverable: true,
+      online: true,
+      lastSeen: created,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Alice updates her online/lastSeen status; Bob cannot spoof Alice's presence or pass future lastSeen
+  await assertSucceeds(
+    aliceDb.collection("user_directory").doc(ALICE_UID).update({
+      online: false,
+      lastSeen: new Date(Date.now() - 500),
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    bobDb.collection("user_directory").doc(ALICE_UID).update({
+      online: true,
+      lastSeen: new Date(Date.now() - 500),
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("user_directory").doc(ALICE_UID).update({
+      online: true,
+      lastSeen: new Date(Date.now() + 60000),
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  const dmId = `dm_${ALICE_UID}_${BOB_UID}`;
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(dmId).set({
+      chatId: dmId,
+      type: "direct",
+      title: "Bob VM",
+      createdBy: ALICE_UID,
+      memberIds: [ALICE_UID, BOB_UID],
+      adminIds: [ALICE_UID, BOB_UID],
+      directPairKey: `${ALICE_UID}_${BOB_UID}`,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Bob marks deliveredAt and readAt for himself ONLY
+  const now1 = new Date(Date.now() - 1000);
+  await assertSucceeds(
+    bobDb.collection("chats").doc(dmId).update({
+      [`deliveredAt.${BOB_UID}`]: now1,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("chats").doc(dmId).update({
+      [`deliveredAt.${BOB_UID}`]: new Date(Date.now() - 500),
+      [`readAt.${BOB_UID}`]: new Date(Date.now() - 500),
+    })
+  );
+
+  // Bob CANNOT spoof Alice's readAt key; non-member Carol CANNOT update receipts
+  await assertFails(
+    bobDb.collection("chats").doc(dmId).update({
+      [`readAt.${ALICE_UID}`]: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    carolDb.collection("chats").doc(dmId).update({
+      [`readAt.carol_vm_789`]: new Date(Date.now() - 500),
+    })
+  );
+});
+
+
 

@@ -202,6 +202,15 @@
           },
           "description": "Optional SHA-256 hex digests of normalized phone variants for exact lookup without storing raw phone number."
         },
+        "online": {
+          "type": "boolean",
+          "description": "Whether the user is currently active in VM Chat."
+        },
+        "lastSeen": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the user's most recent online activity."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -283,6 +292,14 @@
           "type": "string",
           "format": "date-time",
           "description": "Server timestamp of latest message."
+        },
+        "deliveredAt": {
+          "type": "object",
+          "description": "Map of member UID to server timestamp when messages were delivered."
+        },
+        "readAt": {
+          "type": "object",
+          "description": "Map of member UID to server timestamp when messages were seen/read."
         },
         "createdAt": {
           "type": "string",

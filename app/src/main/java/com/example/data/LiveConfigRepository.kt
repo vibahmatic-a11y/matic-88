@@ -33,6 +33,7 @@ internal const val LIVE_CONFIG_ADMIN_EMAIL = "vibahmatic@gmail.com"
 private const val LIVE_CONFIG_PREFS = "vmchat_live_config"
 private const val LIVE_CONFIG_JSON_KEY = "cached_live_config_json"
 private const val LIVE_CONFIG_DISMISSED_TEXT_KEY = "dismissed_announcement_text"
+private const val LIVE_CONFIG_DISMISSED_UPGRADE_CODE_KEY = "dismissed_upgrade_version_code"
 
 @Keep
 @IgnoreExtraProperties
@@ -201,6 +202,14 @@ class LiveConfigRepository(
 
     fun setDismissedAnnouncementText(text: String) {
         prefs.edit { putString(LIVE_CONFIG_DISMISSED_TEXT_KEY, text) }
+    }
+
+    fun getDismissedUpgradeVersionCode(): Long {
+        return prefs.getLong(LIVE_CONFIG_DISMISSED_UPGRADE_CODE_KEY, 0L)
+    }
+
+    fun setDismissedUpgradeVersionCode(versionCode: Long) {
+        prefs.edit { putLong(LIVE_CONFIG_DISMISSED_UPGRADE_CODE_KEY, versionCode) }
     }
 
     fun observeLiveConfig(): Flow<LiveConfig> = flow {
@@ -567,6 +576,198 @@ class LiveConfigRepository(
                 )
             )
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun sendOneTapUpgrade(
+        baseConfig: LiveConfig,
+        updateUrl: String,
+        versionName: String,
+        upgradeMessage: String,
+        forceUpgrade: Boolean,
+        urlVerifier: suspend (String) -> EndpointProbeResult = DeveloperDiagnostics::verifyUpgradeDownloadUrl,
+    ): Result<LiveConfig> {
+        val docPath = "app_config/live"
+        return try {
+            val user = auth.currentUser
+            check(user != null && isLiveConfigAdmin(user)) {
+                "Only verified developer ($LIVE_CONFIG_ADMIN_EMAIL) can send app upgrades."
+            }
+            val uid = user.uid
+
+            val cleanUrl = DeveloperDiagnostics.normalizeUpgradeDownloadUrl(updateUrl).take(500)
+            require(cleanUrl.startsWith("https://")) {
+                "Enter a valid https:// APK download link (e.g. Google Drive, Dropbox, or GitHub public release)."
+            }
+            val probe = urlVerifier(cleanUrl)
+            require(probe.ok) {
+                "Upgrade link check failed (${probe.detail}). Upload your APK first (e.g. Google Drive or Dropbox) and paste that working https:// link."
+            }
+
+            val highestKnown = maxOf(baseConfig.latestVersionCode, BuildConfig.VERSION_CODE.toLong())
+            val nextVersionCode = (highestKnown + 1L).coerceIn(1L, 100000L)
+            val cleanVersionName = versionName.trim()
+                .ifBlank { "${BuildConfig.VERSION_NAME}.${nextVersionCode}" }
+                .take(32)
+            val cleanTitle = "Reinstall VM Chat"
+            val cleanBody = upgradeMessage.trim()
+                .ifBlank { "VM Chat v$cleanVersionName is ready! Tap Reinstall VM Chat to download and upgrade now." }
+                .take(400)
+
+            val docRef = db.collection("app_config").document("live")
+            val existing = docRef.get().await()
+
+            val cleanMerchantCode = baseConfig.merchantCode.trim().ifBlank { BuildConfig.AIRTEL_MERCHANT_CODE }.take(32)
+            val cleanMerchantNumber = baseConfig.merchantNumber.trim().ifBlank { BuildConfig.AIRTEL_MERCHANT_NUMBER }.take(24)
+            val cleanServerUrl = baseConfig.serverBaseUrl.trim().takeIf { it.startsWith("https://") }?.take(250)
+                ?: BuildConfig.VM_SERVER_BASE_URL
+
+            if (!existing.exists() || existing.getTimestamp("createdAt") == null) {
+                val createPayload = mapOf<String, Any>(
+                    "latestVersionCode" to nextVersionCode,
+                    "latestVersionName" to cleanVersionName,
+                    "updateUrl" to cleanUrl,
+                    "announcementTitle" to cleanTitle,
+                    "announcementText" to cleanBody,
+                    "airtelLiveEnabled" to baseConfig.airtelLiveEnabled,
+                    "merchantCode" to cleanMerchantCode,
+                    "merchantNumber" to cleanMerchantNumber,
+                    "serverBaseUrl" to cleanServerUrl,
+                    "updatedBy" to uid,
+                    "maintenanceMode" to baseConfig.maintenanceMode,
+                    "maintenanceMessage" to baseConfig.maintenanceMessage.trim().take(400),
+                    "forceUpdate" to forceUpgrade,
+                    "callsEnabled" to baseConfig.callsEnabled,
+                    "shopEnabled" to baseConfig.shopEnabled,
+                    "tickerVisible" to baseConfig.tickerVisible,
+                    "tickerText" to baseConfig.tickerText.trim().take(500),
+                    "tickerFont" to LiveConfig.sanitizeTickerFont(baseConfig.tickerFont),
+                    "tickerTextColor" to LiveConfig.sanitizeTickerTextColor(baseConfig.tickerTextColor),
+                    "tickerOutline" to baseConfig.tickerOutline,
+                    "tickerOutlineColor" to LiveConfig.sanitizeTickerOutlineColor(baseConfig.tickerOutlineColor),
+                    "tickerScroll" to baseConfig.tickerScroll,
+                    "tickerSpeed" to baseConfig.tickerSpeed.coerceIn(10L, 150L),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+                docRef.set(createPayload).await()
+            } else {
+                val updatePayload = mapOf<String, Any>(
+                    "latestVersionCode" to nextVersionCode,
+                    "latestVersionName" to cleanVersionName,
+                    "updateUrl" to cleanUrl,
+                    "announcementTitle" to cleanTitle,
+                    "announcementText" to cleanBody,
+                    "forceUpdate" to forceUpgrade,
+                    "updatedBy" to uid,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+                docRef.update(updatePayload).await()
+            }
+
+            // Dismiss upgrade prompt on the sender device so developer isn't nagged by their own push.
+            setDismissedUpgradeVersionCode(nextVersionCode)
+
+            val updatedConfig = baseConfig.copy(
+                id = "live",
+                latestVersionCode = nextVersionCode,
+                latestVersionName = cleanVersionName,
+                updateUrl = cleanUrl,
+                announcementTitle = cleanTitle,
+                announcementText = cleanBody,
+                forceUpdate = forceUpgrade,
+                updatedBy = uid,
+            )
+            saveCachedConfig(updatedConfig)
+            Result.success(updatedConfig)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun clearActiveUpgrade(baseConfig: LiveConfig): Result<LiveConfig> {
+        val docPath = "app_config/live"
+        return try {
+            val user = auth.currentUser
+            check(user != null && isLiveConfigAdmin(user)) {
+                "Only verified developer ($LIVE_CONFIG_ADMIN_EMAIL) can clear upgrade prompts."
+            }
+            val uid = user.uid
+            val clearAnnouncement = baseConfig.announcementTitle.equals("Reinstall VM Chat", ignoreCase = true)
+            val newTitle = if (clearAnnouncement) "" else baseConfig.announcementTitle.trim().take(80)
+            val newBody = if (clearAnnouncement) "" else baseConfig.announcementText.trim().take(400)
+            val targetVersionCode = maxOf(
+                baseConfig.latestVersionCode.coerceIn(1L, 100000L),
+                BuildConfig.VERSION_CODE.toLong(),
+            )
+            val docRef = db.collection("app_config").document("live")
+            val existing = docRef.get().await()
+
+            val cleanMerchantCode = baseConfig.merchantCode.trim().ifBlank { BuildConfig.AIRTEL_MERCHANT_CODE }.take(32)
+            val cleanMerchantNumber = baseConfig.merchantNumber.trim().ifBlank { BuildConfig.AIRTEL_MERCHANT_NUMBER }.take(24)
+            val cleanServerUrl = baseConfig.serverBaseUrl.trim().takeIf { it.startsWith("https://") }?.take(250)
+                ?: BuildConfig.VM_SERVER_BASE_URL
+
+            if (!existing.exists() || existing.getTimestamp("createdAt") == null) {
+                val createPayload = mapOf<String, Any>(
+                    "latestVersionCode" to targetVersionCode,
+                    "latestVersionName" to BuildConfig.VERSION_NAME,
+                    "updateUrl" to "",
+                    "announcementTitle" to newTitle,
+                    "announcementText" to newBody,
+                    "airtelLiveEnabled" to baseConfig.airtelLiveEnabled,
+                    "merchantCode" to cleanMerchantCode,
+                    "merchantNumber" to cleanMerchantNumber,
+                    "serverBaseUrl" to cleanServerUrl,
+                    "updatedBy" to uid,
+                    "maintenanceMode" to baseConfig.maintenanceMode,
+                    "maintenanceMessage" to baseConfig.maintenanceMessage.trim().take(400),
+                    "forceUpdate" to false,
+                    "callsEnabled" to baseConfig.callsEnabled,
+                    "shopEnabled" to baseConfig.shopEnabled,
+                    "tickerVisible" to baseConfig.tickerVisible,
+                    "tickerText" to baseConfig.tickerText.trim().take(500),
+                    "tickerFont" to LiveConfig.sanitizeTickerFont(baseConfig.tickerFont),
+                    "tickerTextColor" to LiveConfig.sanitizeTickerTextColor(baseConfig.tickerTextColor),
+                    "tickerOutline" to baseConfig.tickerOutline,
+                    "tickerOutlineColor" to LiveConfig.sanitizeTickerOutlineColor(baseConfig.tickerOutlineColor),
+                    "tickerScroll" to baseConfig.tickerScroll,
+                    "tickerSpeed" to baseConfig.tickerSpeed.coerceIn(10L, 150L),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+                docRef.set(createPayload).await()
+            } else {
+                val updatePayload = mapOf<String, Any>(
+                    "updateUrl" to "",
+                    "forceUpdate" to false,
+                    "announcementTitle" to newTitle,
+                    "announcementText" to newBody,
+                    "updatedBy" to uid,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+                docRef.update(updatePayload).await()
+            }
+
+            val updatedConfig = baseConfig.copy(
+                id = "live",
+                latestVersionCode = targetVersionCode,
+                updateUrl = "",
+                announcementTitle = newTitle,
+                announcementText = newBody,
+                forceUpdate = false,
+                updatedBy = uid,
+            )
+            saveCachedConfig(updatedConfig)
+            Result.success(updatedConfig)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

@@ -385,7 +385,10 @@ internal class VmChatAndroidBridge(
     private val onSubscribeChatMessages: (String) -> Unit = {},
     private val onUnsubscribeChatMessages: (String) -> Unit = {},
     private val onSendChatMessage: (String, String, String, String, Boolean, String) -> String = { _, _, _, _, _, _ -> """{"error":"Unavailable"}""" },
+    private val onSendChatMessageAsync: (String, String, String, String, String, Boolean, String) -> Unit = { _, _, _, _, _, _, _ -> },
     private val onDeleteChatMessageForAll: (String, String) -> Unit = { _, _ -> },
+    private val onMarkChatRead: (String) -> Unit = {},
+    private val onSetReadReceiptsEnabled: (Boolean) -> Unit = {},
     private val onReportUserActivity: (String, Boolean, Boolean, String, String, String) -> Unit = { _, _, _, _, _, _ -> },
     private val onActiveChatChanged: (String) -> Unit = {},
     private val onOpenVideoPlayer: () -> Unit = {},
@@ -657,9 +660,41 @@ internal class VmChatAndroidBridge(
     }
 
     @JavascriptInterface
+    fun sendChatMessageAsync(
+        requestId: String,
+        chatId: String,
+        type: String,
+        body: String,
+        mediaUrl: String,
+        viewOnce: Boolean,
+        previewText: String,
+    ) {
+        try {
+            onSendChatMessageAsync(requestId, chatId, type, body, mediaUrl, viewOnce, previewText)
+        } catch (_: Exception) {
+        }
+    }
+
+    @JavascriptInterface
     fun deleteChatMessageForAll(chatId: String, messageId: String) {
         try {
             onDeleteChatMessageForAll(chatId, messageId)
+        } catch (_: Exception) {
+        }
+    }
+
+    @JavascriptInterface
+    fun markChatRead(chatId: String) {
+        try {
+            onMarkChatRead(chatId)
+        } catch (_: Exception) {
+        }
+    }
+
+    @JavascriptInterface
+    fun setReadReceiptsEnabled(enabled: Boolean) {
+        try {
+            onSetReadReceiptsEnabled(enabled)
         } catch (_: Exception) {
         }
     }
