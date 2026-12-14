@@ -23,12 +23,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.SystemUpdate
-import androidx.compose.material.icons.filled.Terminal
-import androidx.compose.material.icons.outlined.CloudUpload
+import com.example.ui.theme.Campaign
+import com.example.ui.theme.CloudUpload
+import com.example.ui.theme.ContentPaste
+import com.example.ui.theme.SystemUpdate
+import com.example.ui.theme.Terminal
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -478,12 +479,37 @@ internal fun AdminLiveConfigDialog(
                     )
                 }
 
+                val adminContext = LocalContext.current
                 OutlinedTextField(
                     value = updateUrlText,
                     onValueChange = { updateUrlText = it.take(500) },
                     label = { Text(stringResource(id = R.string.admin_live_update_url_label)) },
-                    placeholder = { Text("https://play.google.com/store/apps/...") },
+                    placeholder = { Text(DeveloperDiagnostics.DEFAULT_GITHUB_RELEASE_APK_URL) },
                     singleLine = true,
+                    trailingIcon = {
+                        IconButton(
+                            onClick = {
+                                val cb = adminContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                val pasted = cb?.primaryClip?.takeIf { it.itemCount > 0 }
+                                    ?.getItemAt(0)
+                                    ?.coerceToText(adminContext)
+                                    ?.toString()
+                                    ?.trim()
+                                    .orEmpty()
+                                if (pasted.isNotBlank()) {
+                                    updateUrlText = pasted.take(500)
+                                } else {
+                                    updateUrlText = DeveloperDiagnostics.DEFAULT_GITHUB_RELEASE_APK_URL
+                                }
+                            },
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.ContentPaste,
+                                contentDescription = stringResource(id = R.string.dev_paste_link_desc),
+                            )
+                        }
+                    },
                     modifier = Modifier.fillMaxWidth(),
                 )
 

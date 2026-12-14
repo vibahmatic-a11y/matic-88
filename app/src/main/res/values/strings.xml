@@ -180,9 +180,11 @@
     <string name="dev_send_upgrade_action">Send Upgrade</string>
     <string name="dev_test_upgrade_url_action">Test Link</string>
     <string name="dev_clear_upgrade_action">Clear Active</string>
+    <string name="dev_use_github_url_action">Use GitHub APK</string>
+    <string name="dev_paste_link_desc">Paste link from clipboard</string>
     <string name="dev_upgrade_url_label">APK / Release HTTPS link</string>
-    <string name="dev_upgrade_url_hint">Upload app-debug.apk to Google Drive (Anyone with link), Dropbox, or a public host and paste the https:// link here.</string>
-    <string name="dev_upgrade_broken_warning">Active link (%1$s) failed with 404 Not Found. Paste a working APK download link or tap Clear Active.</string>
+    <string name="dev_upgrade_url_hint">Pre-filled with your public GitHub Release APK link, or paste any Google Drive / Dropbox https:// link.</string>
+    <string name="dev_upgrade_broken_warning">Previous active link (%1$s) was 404. Replaced with your working GitHub APK link below—tap Send Upgrade to update all users.</string>
     <string name="dev_upgrade_version_label">New version</string>
     <string name="dev_upgrade_message_label">Upgrade notice to users</string>
     <string name="dev_upgrade_force_label">Require Reinstall (Block Old APK)</string>

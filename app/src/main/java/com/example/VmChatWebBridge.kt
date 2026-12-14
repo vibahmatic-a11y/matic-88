@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.MediaScannerConnection
@@ -20,6 +21,9 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.credentials.CredentialManager
 import com.example.ui.auth.onGoogleSignInClicked
 import com.example.ui.auth.signOutWithCredentialClear
@@ -49,6 +53,29 @@ internal const val ASSET_ORIGIN = "https://appassets.androidplatform.net"
 internal const val START_URL = "$ASSET_ORIGIN/VM-Chat.html"
 internal const val PROXY_PATH = "/__vm_proxy__"
 internal const val CACHE_PATH_PREFIX = "/__vm_cache__/"
+
+internal fun applyVideoFullscreenOrientation(activity: ComponentActivity?, landscape: Boolean) {
+    val act = activity ?: return
+    act.runOnUiThread {
+        try {
+            act.requestedOrientation = if (landscape) {
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            } else {
+                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            }
+            val win = act.window ?: return@runOnUiThread
+            val controller = WindowCompat.getInsetsController(win, win.decorView)
+            if (landscape) {
+                controller.systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller.hide(WindowInsetsCompat.Type.systemBars())
+            } else {
+                controller.show(WindowInsetsCompat.Type.systemBars())
+            }
+        } catch (_: Exception) {
+        }
+    }
+}
 
 internal fun guessMimeType(path: String): String {
     val clean = path.substringBefore('?').substringBefore('#').lowercase()
@@ -722,6 +749,41 @@ internal class VmChatAndroidBridge(
     }
 
     @JavascriptInterface
+    fun playBackgroundPlaylist(
+        playlistJson: String,
+        startIndex: Int,
+        repeatMode: String,
+        shuffle: Boolean,
+        volume: Float,
+    ): Boolean = try {
+        VmMusicPlaybackService.playPlaylist(
+            context = activity,
+            playlistJson = playlistJson,
+            startIndex = startIndex,
+            repeatMode = repeatMode,
+            shuffle = shuffle,
+            volume = volume,
+        )
+    } catch (_: Exception) {
+        false
+    }
+
+    @JavascriptInterface
+    fun updateBackgroundMusicQueueOptions(repeatMode: String, shuffle: Boolean) {
+        VmMusicPlaybackService.updateQueueOptions(activity, repeatMode, shuffle)
+    }
+
+    @JavascriptInterface
+    fun nextBackgroundMusic() {
+        VmMusicPlaybackService.sendAction(activity, VmMusicPlaybackService.ACTION_NEXT)
+    }
+
+    @JavascriptInterface
+    fun prevBackgroundMusic() {
+        VmMusicPlaybackService.sendAction(activity, VmMusicPlaybackService.ACTION_PREV)
+    }
+
+    @JavascriptInterface
     fun pauseBackgroundMusic() {
         VmMusicPlaybackService.sendAction(activity, VmMusicPlaybackService.ACTION_PAUSE)
     }
@@ -790,6 +852,11 @@ internal class VmChatAndroidBridge(
             onOpenVideoPlayer()
         } catch (_: Exception) {
         }
+    }
+
+    @JavascriptInterface
+    fun setVideoFullscreenOrientation(landscape: Boolean) {
+        applyVideoFullscreenOrientation(activity, landscape)
     }
 
     @JavascriptInterface

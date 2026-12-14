@@ -3,7 +3,9 @@ package com.example
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import androidx.core.content.edit
@@ -45,6 +47,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -52,13 +55,20 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -81,6 +91,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.example.ui.theme.ScreenRotation
 import androidx.core.content.ContextCompat
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.Lifecycle
@@ -179,6 +190,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WebViewStartupCoordinator.warmUp(applicationContext)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark("#065C18".toColorInt()),
             navigationBarStyle = SystemBarStyle.dark("#050507".toColorInt())
@@ -359,9 +371,13 @@ private fun VmChatAuthenticatedHost(
     var isAppInForeground by remember { mutableStateOf(true) }
     var readReceiptsEnabled by remember(user.uid) { mutableStateOf(true) }
     var activeOpenChatId by remember(user.uid) { mutableStateOf("") }
-    var lastScreenName by remember(user.uid) { mutableStateOf("chats") }
-    var lastTargetName by remember(user.uid) { mutableStateOf("") }
-    var activityWriteJob by remember(user.uid) { mutableStateOf<Job?>(null) }
+    val activityTracker = remember(user.uid) {
+        object {
+            var lastScreenName: String = "chats"
+            var lastTargetName: String = ""
+            var writeJob: Job? = null
+        }
+    }
     val sessionStartMs = remember(user.uid) { System.currentTimeMillis() }
     val lastObservedChatAt = remember(user.uid) { ConcurrentHashMap<String, Long>() }
     var hasLiveConfigBaseline by remember(user.uid) { mutableStateOf(false) }
@@ -372,11 +388,9 @@ private fun VmChatAuthenticatedHost(
     var mountWebView by remember(user.uid) { mutableStateOf(false) }
 
     LaunchedEffect(user.uid) {
-        repeat(3) { withFrameNanos { } }
-        delay(80L)
-        WebViewStartupCoordinator.awaitReady(context, timeoutMs = 850L)
+        WebViewStartupCoordinator.awaitReady(context, timeoutMs = 250L)
         mountWebView = true
-        delay(4_500L)
+        delay(3_000L)
         isWebViewLoaded = true
     }
 
@@ -438,11 +452,11 @@ private fun VmChatAuthenticatedHost(
                             socialRepository.markChatRead(activeOpenChatId)
                         }
                         socialRepository.reportUserActivity(
-                            screen = lastScreenName,
+                            screen = activityTracker.lastScreenName,
                             isOnline = true,
                             isTyping = false,
                             activeChatId = activeOpenChatId,
-                            activeTargetName = lastTargetName,
+                            activeTargetName = activityTracker.lastTargetName,
                             typingPreview = "",
                         )
                     }
@@ -452,11 +466,11 @@ private fun VmChatAuthenticatedHost(
                     authScope.launch(Dispatchers.IO) {
                         socialRepository.updateMyPresence(online = false)
                         socialRepository.reportUserActivity(
-                            screen = lastScreenName,
+                            screen = activityTracker.lastScreenName,
                             isOnline = false,
                             isTyping = false,
                             activeChatId = activeOpenChatId,
-                            activeTargetName = lastTargetName,
+                            activeTargetName = activityTracker.lastTargetName,
                             typingPreview = "",
                         )
                     }
@@ -666,6 +680,7 @@ private fun VmChatAuthenticatedHost(
             customViewCallback?.onCustomViewHidden()
             customFullscreenView = null
             customViewCallback = null
+            applyVideoFullscreenOrientation(activity, landscape = false)
             return@BackHandler
         }
         val wv = webViewRef
@@ -687,6 +702,7 @@ private fun VmChatAuthenticatedHost(
             customViewCallback?.onCustomViewHidden()
             customFullscreenView = null
             customViewCallback = null
+            applyVideoFullscreenOrientation(activity, landscape = false)
             bridgeRef?.resetCallAudioState()
             bridgeRef?.closeAllTransfers()
             bridgeRef = null
@@ -696,6 +712,11 @@ private fun VmChatAuthenticatedHost(
         }
     }
 
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ComposeColor(0xFF050507))
+    ) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1024,11 +1045,11 @@ private fun VmChatAuthenticatedHost(
                                     readReceiptsEnabled = enabled
                                 },
                                 onReportUserActivity = { screen, isOnline, isTyping, chatId, targetName, preview ->
-                                    lastScreenName = screen.trim().ifBlank { "chats" }
-                                    lastTargetName = targetName.trim()
-                                    activityWriteJob?.cancel()
-                                    activityWriteJob = authScope.launch(Dispatchers.IO) {
-                                        delay(500L)
+                                    activityTracker.lastScreenName = screen.trim().ifBlank { "chats" }
+                                    activityTracker.lastTargetName = targetName.trim()
+                                    activityTracker.writeJob?.cancel()
+                                    activityTracker.writeJob = authScope.launch(Dispatchers.IO) {
+                                        delay(800L)
                                         socialRepository.reportUserActivity(
                                             screen = screen,
                                             isOnline = isOnline,
@@ -1097,12 +1118,19 @@ private fun VmChatAuthenticatedHost(
                                     }
                                 }
                                 if (stream != null) {
-                                    val mime = guessMimeType(
-                                        if (assetRelPath.contains('.')) assetRelPath else "VM-Chat.html"
-                                    )
+                                    val resolvedName = if (assetRelPath.contains('.')) assetRelPath else "VM-Chat.html"
+                                    val mime = guessMimeType(resolvedName)
+                                    val cacheHeader = if (resolvedName.endsWith(".jpg", true) ||
+                                        resolvedName.endsWith(".png", true) ||
+                                        resolvedName.endsWith(".svg", true)
+                                    ) {
+                                        "public, max-age=604800"
+                                    } else {
+                                        "no-cache"
+                                    }
                                     val headers = mapOf(
                                         "Access-Control-Allow-Origin" to "*",
-                                        "Cache-Control" to "no-cache"
+                                        "Cache-Control" to cacheHeader
                                     )
                                     return WebResourceResponse(
                                         mime,
@@ -1268,11 +1296,13 @@ private fun VmChatAuthenticatedHost(
                             customViewCallback?.onCustomViewHidden()
                             customFullscreenView = view
                             customViewCallback = callback
+                            applyVideoFullscreenOrientation(activity, landscape = true)
                         }
 
                         override fun onHideCustomView() {
                             customFullscreenView = null
                             customViewCallback = null
+                            applyVideoFullscreenOrientation(activity, landscape = false)
                         }
 
                         override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
@@ -1284,16 +1314,12 @@ private fun VmChatAuthenticatedHost(
                     }
 
                     webViewRef = this
-                    postDelayed({
-                        if (webViewRef === this@apply) {
-                            try {
-                                CookieManager.getInstance().setAcceptCookie(true)
-                                CookieManager.getInstance().setAcceptThirdPartyCookies(this@apply, true)
-                            } catch (_: Exception) {
-                            }
-                            loadUrl(START_URL)
-                        }
-                    }, 120L)
+                    try {
+                        CookieManager.getInstance().setAcceptCookie(true)
+                        CookieManager.getInstance().setAcceptThirdPartyCookies(this@apply, true)
+                    } catch (_: Exception) {
+                    }
+                    loadUrl(START_URL)
                 }
             },
             onRelease = { view ->
@@ -1345,12 +1371,6 @@ private fun VmChatAuthenticatedHost(
                     }
                 }
 
-                customFullscreenView?.let { fullscreenView ->
-                    AndroidView(
-                        modifier = Modifier.fillMaxSize(),
-                        factory = { fullscreenView },
-                    )
-                }
             }
 
         LiveTickerBroadcastBar(
@@ -1358,6 +1378,65 @@ private fun VmChatAuthenticatedHost(
             modifier = Modifier.fillMaxWidth(),
         )
         }
+    }
+
+    customFullscreenView?.let { fullscreenView ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(ComposeColor.Black)
+                .testTag("vm_fullscreen_video_overlay")
+        ) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { fullscreenView },
+            )
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                IconButton(
+                    onClick = {
+                        val isLandscape = activity?.resources?.configuration?.orientation ==
+                            Configuration.ORIENTATION_LANDSCAPE
+                        applyVideoFullscreenOrientation(activity, landscape = !isLandscape)
+                    },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .background(ComposeColor.Black.copy(alpha = 0.62f), CircleShape)
+                        .testTag("vm_fullscreen_rotate_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ScreenRotation,
+                        contentDescription = "Rotate video",
+                        tint = ComposeColor.White,
+                    )
+                }
+                IconButton(
+                    onClick = {
+                        customViewCallback?.onCustomViewHidden()
+                        customFullscreenView = null
+                        customViewCallback = null
+                        applyVideoFullscreenOrientation(activity, landscape = false)
+                    },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .background(ComposeColor.Black.copy(alpha = 0.62f), CircleShape)
+                        .testTag("vm_fullscreen_close_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "Exit fullscreen video",
+                        tint = ComposeColor.White,
+                    )
+                }
+            }
+        }
+    }
     }
 
     if (showAdminDialog && isAdminUser) {

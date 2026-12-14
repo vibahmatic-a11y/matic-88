@@ -40,27 +40,27 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.AspectRatio
-import androidx.compose.material.icons.filled.ClosedCaption
-import androidx.compose.material.icons.filled.Equalizer
-import androidx.compose.material.icons.filled.Forward10
-import androidx.compose.material.icons.filled.Fullscreen
-import androidx.compose.material.icons.filled.FullscreenExit
-import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.LockOpen
-import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Repeat
-import androidx.compose.material.icons.filled.RepeatOne
-import androidx.compose.material.icons.filled.Replay10
-import androidx.compose.material.icons.filled.ScreenRotation
-import androidx.compose.material.icons.filled.SkipNext
-import androidx.compose.material.icons.filled.SkipPrevious
-import androidx.compose.material.icons.filled.Speed
-import androidx.compose.material.icons.filled.Timer
-import androidx.compose.material.icons.filled.WbSunny
+import com.example.ui.theme.AspectRatio
+import com.example.ui.theme.ClosedCaption
+import com.example.ui.theme.Equalizer
+import com.example.ui.theme.Forward10
+import com.example.ui.theme.Fullscreen
+import com.example.ui.theme.FullscreenExit
+import com.example.ui.theme.Headphones
+import com.example.ui.theme.LockOpen
+import com.example.ui.theme.Pause
+import com.example.ui.theme.Repeat
+import com.example.ui.theme.RepeatOne
+import com.example.ui.theme.Replay10
+import com.example.ui.theme.ScreenRotation
+import com.example.ui.theme.SkipNext
+import com.example.ui.theme.SkipPrevious
+import com.example.ui.theme.Speed
+import com.example.ui.theme.Timer
+import com.example.ui.theme.VolumeUp
+import com.example.ui.theme.WbSunny
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -115,7 +115,6 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
-import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
 import com.example.R
 import com.example.video.VmEqPreset
 import com.example.video.VmVideoAudioEngine
@@ -202,7 +201,7 @@ internal fun VmVideoPlaybackScreen(
     val audioEngine = remember { VmVideoAudioEngine() }
 
     val exoPlayer = remember(preferSoftwareDecoder) {
-        val renderersFactory = NextRenderersFactory(context).apply {
+        val renderersFactory = DefaultRenderersFactory(context).apply {
             setExtensionRendererMode(
                 if (preferSoftwareDecoder) {
                     DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
@@ -350,7 +349,20 @@ internal fun VmVideoPlaybackScreen(
                     lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
                     activity.window?.attributes = lp
                 }
-                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    // Unlock sensor rotation only while inside the active video player; restore portrait on exit
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        try {
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR
+        } catch (_: Exception) {
+        }
+        onDispose {
+            try {
+                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             } catch (_: Exception) {
             }
         }
@@ -634,7 +646,7 @@ internal fun VmVideoPlaybackScreen(
                                     onClick = { preferSoftwareDecoder = true },
                                     modifier = Modifier.heightIn(min = 48.dp),
                                 ) {
-                                    Text("Use FFmpeg SW")
+                                    Text("Use SW Fallback")
                                 }
                             }
                             Button(onClick = onBackToLibrary, modifier = Modifier.heightIn(min = 48.dp)) {
@@ -712,7 +724,7 @@ internal fun VmVideoPlaybackScreen(
                                     if (currentVideo.resolutionLabel.isNotBlank()) add(currentVideo.resolutionLabel)
                                     add(aspectMode.label)
                                     if (backgroundPlayEnabled) add("Bg Play")
-                                    add(if (preferSoftwareDecoder) "FFmpeg SW" else "HW+FFmpeg")
+                                    add(if (preferSoftwareDecoder) "SW Fallback" else "HW+SW")
                                     add("${playbackSpeed}x")
                                     if (audioBoostPercent > 100) add("Boost $audioBoostPercent%")
                                     if (eqPreset != VmEqPreset.FLAT) add(eqPreset.title)
@@ -751,7 +763,9 @@ internal fun VmVideoPlaybackScreen(
                                         ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                                     }
                                 },
-                                modifier = Modifier.size(48.dp),
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("vm_video_rotate_button"),
                             ) {
                                 Icon(Icons.Filled.ScreenRotation, contentDescription = "Rotate screen", tint = Color.White)
                             }
@@ -874,7 +888,7 @@ internal fun VmVideoPlaybackScreen(
                                     onClick = { showSleepDialog = true },
                                 )
                                 UpperFeatureChip(
-                                    label = if (preferSoftwareDecoder) "FFmpeg SW" else "HW+FFmpeg",
+                                    label = if (preferSoftwareDecoder) "SW Fallback" else "HW+SW",
                                     active = preferSoftwareDecoder,
                                     testTag = "vm_video_decoder_toggle_button",
                                     onClick = { preferSoftwareDecoder = !preferSoftwareDecoder },

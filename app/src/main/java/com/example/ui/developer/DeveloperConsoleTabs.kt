@@ -1,6 +1,8 @@
 package com.example.ui.developer
 
+import android.content.ClipboardManager
 import android.content.Context
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -16,10 +18,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.SystemUpdate
+import com.example.ui.theme.ContentCopy
+import com.example.ui.theme.ContentPaste
+import com.example.ui.theme.DeleteOutline
+import com.example.ui.theme.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -39,6 +42,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -73,6 +77,7 @@ internal fun DevControlsTab(
     onClearUpgrade: () -> Unit = {},
     onOpenLivePush: () -> Unit,
 ) {
+    val context = LocalContext.current
     var maintMode by remember(liveConfig) { mutableStateOf(liveConfig.maintenanceMode) }
     var maintMsg by remember(liveConfig) { mutableStateOf(liveConfig.maintenanceMessage) }
     var forceUpdate by remember(liveConfig) { mutableStateOf(liveConfig.forceUpdate) }
@@ -85,7 +90,8 @@ internal fun DevControlsTab(
             u == "https://vm-chat-sever.onrender.com/vmchat.apk"
     }
     val defaultUpgradeUrl = remember(liveConfig.updateUrl, isBrokenRenderPlaceholder) {
-        liveConfig.updateUrl.takeIf { it.startsWith("https://") && !isBrokenRenderPlaceholder }.orEmpty()
+        liveConfig.updateUrl.takeIf { it.startsWith("https://") && !isBrokenRenderPlaceholder }
+            ?: DeveloperDiagnostics.DEFAULT_GITHUB_RELEASE_APK_URL
     }
     var upgradeUrl by remember(liveConfig.updateUrl) { mutableStateOf(defaultUpgradeUrl) }
     var upgradeVersionName by remember(liveConfig.latestVersionName) {
@@ -165,12 +171,63 @@ internal fun DevControlsTab(
                         upgradeLocalError = null
                     },
                     label = { Text(stringResource(id = R.string.dev_upgrade_url_label)) },
-                    placeholder = { Text("https://drive.google.com/file/d/... or https://.../vmchat.apk") },
+                    placeholder = { Text(DeveloperDiagnostics.DEFAULT_GITHUB_RELEASE_APK_URL) },
                     singleLine = true,
+                    trailingIcon = {
+                        IconButton(
+                            onClick = {
+                                val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                val pasted = cb?.primaryClip?.takeIf { it.itemCount > 0 }
+                                    ?.getItemAt(0)
+                                    ?.coerceToText(context)
+                                    ?.toString()
+                                    ?.trim()
+                                    .orEmpty()
+                                if (pasted.isNotBlank()) {
+                                    upgradeUrl = pasted.take(500)
+                                    upgradeLocalError = null
+                                } else {
+                                    Toast.makeText(
+                                        context,
+                                        "Android clipboard is empty. Tap Use GitHub APK below or copy inside Android.",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("dev_paste_upgrade_url_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.ContentPaste,
+                                contentDescription = stringResource(id = R.string.dev_paste_link_desc),
+                            )
+                        }
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("dev_upgrade_url_input"),
                 )
+
+                OutlinedButton(
+                    enabled = !isSaving,
+                    onClick = {
+                        upgradeUrl = DeveloperDiagnostics.DEFAULT_GITHUB_RELEASE_APK_URL
+                        upgradeLocalError = null
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("dev_use_github_url_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.SystemUpdate,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(stringResource(id = R.string.dev_use_github_url_action))
+                }
 
                 if (isBrokenRenderPlaceholder) {
                     Text(

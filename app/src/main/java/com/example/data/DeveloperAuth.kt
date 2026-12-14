@@ -118,8 +118,17 @@ internal object DeveloperDiagnostics {
         }
     }
 
+    const val DEFAULT_GITHUB_RELEASE_APK_URL =
+        "https://github.com/vibahmatic-a11y/matic-88/releases/latest/download/vmchat.apk"
+
     fun normalizeUpgradeDownloadUrl(rawUrl: String): String {
         val trimmed = rawUrl.trim()
+        val brokenDefault = "${BuildConfig.VM_SERVER_BASE_URL.trimEnd('/')}/vmchat.apk"
+        if (trimmed.equals(brokenDefault, ignoreCase = true) ||
+            trimmed.equals("https://vm-chat-sever.onrender.com/vmchat.apk", ignoreCase = true)
+        ) {
+            return DEFAULT_GITHUB_RELEASE_APK_URL
+        }
         if (trimmed.contains("dropbox.com/", ignoreCase = true)) {
             return when {
                 trimmed.contains("?dl=0") -> trimmed.replace("?dl=0", "?dl=1")

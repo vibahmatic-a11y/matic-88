@@ -91,8 +91,6 @@ class ExampleRobolectricTest {
         assertTrue(vmChatHtml.contains("ITHIVSD2"))
         assertTrue(vmChatHtml.contains("0755711754"))
         assertTrue(vmChatHtml.contains("AndroidBridge"))
-        val manifest = context.assets.open("www/manifest.json").bufferedReader().use { it.readText() }
-        assertTrue(manifest.contains("VM Chat"))
     }
 
     @Test
@@ -257,6 +255,10 @@ class ExampleRobolectricTest {
 
         val expectedJsMethods = listOf(
             "playBackgroundMusic",
+            "playBackgroundPlaylist",
+            "updateBackgroundMusicQueueOptions",
+            "nextBackgroundMusic",
+            "prevBackgroundMusic",
             "pauseBackgroundMusic",
             "resumeBackgroundMusic",
             "seekBackgroundMusic",
@@ -925,8 +927,15 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `broken render placeholder url triggers clear option instead of resending 404 link`() {
-        var sentCount = 0
+    fun `broken render placeholder url replaces 404 link with public github apk release`() {
+        assertEquals(
+            com.example.data.DeveloperDiagnostics.DEFAULT_GITHUB_RELEASE_APK_URL,
+            com.example.data.DeveloperDiagnostics.normalizeUpgradeDownloadUrl(
+                "https://vm-chat-sever.onrender.com/vmchat.apk"
+            )
+        )
+
+        var sentUrl = ""
         val brokenConfig = LiveConfig(
             latestVersionCode = 5L,
             latestVersionName = "1.4",
@@ -940,15 +949,17 @@ class ExampleRobolectricTest {
                     isSaving = false,
                     controlsMessage = null,
                     onSaveControls = { _, _, _, _, _ -> },
-                    onSendUpgrade = { _, _, _, _ -> sentCount++ },
+                    onSendUpgrade = { url, _, _, _ -> sentUrl = url },
                     onOpenLivePush = {},
                 )
             }
         }
         composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("dev_paste_upgrade_url_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("dev_use_github_url_button").performScrollTo().assertIsDisplayed().performClick()
         composeTestRule.onNodeWithTag("dev_clear_upgrade_button").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("dev_send_upgrade_button").performScrollTo().assertIsDisplayed().performClick()
-        assertEquals(0, sentCount)
+        assertEquals(com.example.data.DeveloperDiagnostics.DEFAULT_GITHUB_RELEASE_APK_URL, sentUrl)
     }
 
     @Test
@@ -975,6 +986,113 @@ class ExampleRobolectricTest {
         composeTestRule.onNodeWithTag("reinstall_vm_chat_confirm_button").assertIsDisplayed()
         composeTestRule.onNodeWithTag("reinstall_vm_chat_later_button").assertIsDisplayed().performClick()
         assertTrue(dismissed)
+    }
+
+    @Test
+    fun `exact arcade spinner assets inline responsive layout and fast chat composer are bundled`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val tigerBgBytes = context.assets.open("www/img_royal_tiger_bg.jpg").use { it.readBytes() }
+        val soccerBgBytes = context.assets.open("www/img_soccer_gp_bg.jpg").use { it.readBytes() }
+        assertTrue("Royal Tiger background artwork must be non-empty", tigerBgBytes.size > 10_000)
+        assertTrue("Soccer GP background artwork must be non-empty", soccerBgBytes.size > 10_000)
+        assertEquals("image/jpeg", guessMimeType("img_royal_tiger_bg.jpg"))
+        assertEquals("image/jpeg", guessMimeType("img_soccer_gp_bg.jpg"))
+
+        val vmChatHtml = context.assets.open("www/VM-Chat.html").bufferedReader().use { it.readText() }
+        assertTrue(vmChatHtml.contains("./img_royal_tiger_bg.jpg"))
+        assertTrue(vmChatHtml.contains("./img_soccer_gp_bg.jpg"))
+        assertTrue(vmChatHtml.contains("repeat(8, minmax(0, 1fr))"))
+        assertTrue(vmChatHtml.contains("repeat(4, minmax(0, 1fr))"))
+        assertTrue(vmChatHtml.contains("ResizeObserver"))
+        assertTrue(vmChatHtml.contains("BONUS-WIN"))
+        assertTrue(vmChatHtml.contains("Royal Tiger Spinner"))
+        assertTrue(vmChatHtml.contains("Soccer Grand Prix Spinner"))
+        assertTrue(vmChatHtml.contains("defaultValue:aeRef.current"))
+        assertTrue(vmChatHtml.contains("__vmLastBridgeActRef"))
+        assertTrue(vmChatHtml.contains("playBackgroundPlaylist"))
+        assertTrue(vmChatHtml.contains("vmWarmAllTracks"))
+        assertFalse("Heavy looping background video should be removed", vmChatHtml.contains("WhatsApp_Video_2026-11-27"))
+        assertFalse("Unused service worker registration should be removed", vmChatHtml.contains("serviceWorker.register"))
+        assertFalse("Unused sw.js reference should be removed", vmChatHtml.contains("/sw.js"))
+    }
+
+    @Test
+    fun `music playback service notification includes back pause next stop and parses playlist queue`() {
+        val serviceController = org.robolectric.Robolectric.buildService(VmMusicPlaybackService::class.java)
+        val service = serviceController.create().get()
+        val notification = service.buildNotification(
+            title = "Song 1",
+            folder = "Afrobeats",
+            isPlaying = true,
+        )
+        val actionTitles = notification.actions?.map { it.title?.toString().orEmpty() }.orEmpty()
+        assertEquals(listOf("Back", "Pause", "Next", "Stop"), actionTitles)
+
+        val pausedNotification = service.buildNotification(
+            title = "Song 1",
+            folder = "Afrobeats",
+            isPlaying = false,
+        )
+        val pausedTitles = pausedNotification.actions?.map { it.title?.toString().orEmpty() }.orEmpty()
+        assertEquals(listOf("Back", "Play", "Next", "Stop"), pausedTitles)
+
+        val queueJson = """
+            [
+              {"trackKey":"t1","title":"First Song","folder":"Mix","cacheKey":"t1","streamUrl":""},
+              {"trackKey":"t2","title":"Second Song","folder":"Mix","cacheKey":"t2","streamUrl":""},
+              {"trackKey":"t3","title":"Last Song","folder":"Mix","cacheKey":"t3","streamUrl":""}
+            ]
+        """.trimIndent()
+        val parsed = VmMusicPlaybackService.parseQueueJson(queueJson)
+        assertEquals(3, parsed.size)
+        assertEquals("First Song", parsed[0].title)
+        assertEquals("Last Song", parsed[2].title)
+        assertEquals("all", VmMusicPlaybackService.normalizeRepeatMode(null))
+        assertEquals("one", VmMusicPlaybackService.normalizeRepeatMode("ONE"))
+        assertEquals("off", VmMusicPlaybackService.normalizeRepeatMode("off"))
+    }
+
+    @Test
+    fun `manifest locks normal app to portrait with configChanges and video orientation bridge toggles`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val pm = context.packageManager
+        val activityInfo = pm.getActivityInfo(
+            android.content.ComponentName(context, MainActivity::class.java),
+            0
+        )
+        assertEquals(
+            android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT,
+            activityInfo.screenOrientation
+        )
+        val requiredMask = android.content.pm.ActivityInfo.CONFIG_ORIENTATION or
+            android.content.pm.ActivityInfo.CONFIG_SCREEN_SIZE
+        assertEquals(requiredMask, activityInfo.configChanges and requiredMask)
+
+        val actController = org.robolectric.Robolectric.buildActivity(androidx.activity.ComponentActivity::class.java).setup()
+        val act = actController.get()
+        applyVideoFullscreenOrientation(act, landscape = true)
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        assertEquals(
+            android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
+            act.requestedOrientation
+        )
+        applyVideoFullscreenOrientation(act, landscape = false)
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        assertEquals(
+            android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT,
+            act.requestedOrientation
+        )
+
+        val vmChatHtml = context.assets.open("www/VM-Chat.html").bufferedReader().use { it.readText() }
+        assertTrue(vmChatHtml.contains("__VmVideoRotateBtn"))
+        assertTrue(vmChatHtml.contains("__VmRotatableVideoBox"))
+        assertTrue(vmChatHtml.contains("setVideoFullscreenOrientation"))
+        assertTrue(vmChatHtml.contains("__vmArcadeAudio"))
+        assertTrue(vmChatHtml.contains("animateWinCountUp"))
+        assertTrue(vmChatHtml.contains("spinningRef"))
+        assertTrue(vmChatHtml.contains("tabular-nums"))
+        assertFalse("Arcade slots should not dynamically scale up/down during spin", vmChatHtml.contains("scale(1.18)"))
+        assertFalse("Inner ring nodes should not dynamically scale up/down during spin", vmChatHtml.contains("scale(1.16)"))
     }
 }
 
