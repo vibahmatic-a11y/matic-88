@@ -101,6 +101,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.UserProfileRepository
 import com.example.data.VmChatSocialRepository
+import com.example.data.VmShopRepository
 import com.example.data.isLiveConfigAdmin
 import com.example.ui.auth.AuthProfileViewModel
 import com.example.ui.auth.AuthScreen
@@ -134,6 +135,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -364,9 +366,13 @@ private fun VmChatAuthenticatedHost(
     var latestLiveConfigJson by remember(user.uid) { mutableStateOf(liveConfig.toJsonString()) }
     var latestDirectoryUsersJson by remember(user.uid) { mutableStateOf("[]") }
     var latestCloudChatsJson by remember(user.uid) { mutableStateOf("[]") }
+    var latestShopListingsJson by remember(user.uid) { mutableStateOf("[]") }
+    var latestBusinessProfilesJson by remember(user.uid) { mutableStateOf("[]") }
+    var latestBusinessProductsJson by remember(user.uid) { mutableStateOf("[]") }
     var latestBgMusicStateJson by remember { mutableStateOf(VmMusicPlaybackService.stateFlow.value.toJsonString()) }
     val latestCloudMessagesByChat = remember(user.uid) { ConcurrentHashMap<String, String>() }
     val messageObserverJobs = remember(user.uid) { ConcurrentHashMap<String, Job>() }
+    val warmSubscribedChatIds = remember(user.uid) { java.util.Collections.synchronizedSet(HashSet<String>()) }
 
     var isAppInForeground by remember { mutableStateOf(true) }
     var readReceiptsEnabled by remember(user.uid) { mutableStateOf(true) }
@@ -398,7 +404,41 @@ private fun VmChatAuthenticatedHost(
     val firestoreDb = remember(databaseId) { FirebaseFirestore.getInstance(databaseId) }
     val socialRepository = remember(user.uid, firestoreDb) { VmChatSocialRepository(firestoreDb) }
     val userProfileRepository = remember(user.uid, firestoreDb) { UserProfileRepository(firestoreDb) }
+    val shopRepository = remember(user.uid, firestoreDb) { VmShopRepository(firestoreDb) }
     val lifecycleOwner = LocalLifecycleOwner.current
+
+    fun ensureChatMessageSubscription(rawChatId: String) {
+        val cleanId = rawChatId.trim()
+        if (cleanId.isEmpty() || cleanId.startsWith("saved_") || messageObserverJobs.containsKey(cleanId)) return
+        val job = authScope.launch {
+            try {
+                socialRepository.observeMessages(cleanId, user.uid).collect { list ->
+                    val json = JSONArray(list.map { it.toJsonObject() }).toString()
+                    latestCloudMessagesByChat[cleanId] = json
+                    val quotedId = JSONObject.quote(cleanId)
+                    activity?.runOnUiThread {
+                        webViewRef?.evaluateJavascript(
+                            "window.__VM_CLOUD_MESSAGES__ = window.__VM_CLOUD_MESSAGES__ || {}; window.__VM_CLOUD_MESSAGES__[$quotedId] = $json; window.dispatchEvent(new CustomEvent('vm-cloud-messages-updated', { detail: { chatId: $quotedId, messages: $json } }));",
+                            null
+                        )
+                    }
+                    if (isAppInForeground && activeOpenChatId == cleanId && readReceiptsEnabled &&
+                        list.any { it.senderId.isNotBlank() && it.senderId != user.uid }
+                    ) {
+                        launch(Dispatchers.IO) {
+                            socialRepository.markChatRead(cleanId)
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                messageObserverJobs.remove(cleanId)
+            }
+        }
+        val existingJob = messageObserverJobs.putIfAbsent(cleanId, job)
+        if (existingJob != null) {
+            job.cancel()
+        }
+    }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -628,6 +668,14 @@ private fun VmChatAuthenticatedHost(
                     launch(Dispatchers.IO) {
                         socialRepository.markChatsDeliveredIfNeeded(list, user.uid)
                     }
+                    val warmIds = list.take(15).mapNotNull { room ->
+                        room.chatId.ifBlank { room.id }.trim().takeIf { it.isNotEmpty() && !it.startsWith("saved_") }
+                    }
+                    synchronized(warmSubscribedChatIds) {
+                        warmSubscribedChatIds.clear()
+                        warmSubscribedChatIds.addAll(warmIds)
+                    }
+                    warmIds.forEach { rid -> ensureChatMessageSubscription(rid) }
                     if (!initialLoaded) {
                         initialLoaded = true
                         list.forEach { room ->
@@ -661,6 +709,59 @@ private fun VmChatAuthenticatedHost(
                             }
                         }
                     }
+                }
+            } catch (_: Exception) {
+            }
+        }
+        launch {
+            try {
+                combine(
+                    shopRepository.observePublicShopListings(),
+                    shopRepository.observeMyShopListings(user.uid),
+                ) { publicList, myList ->
+                    val merged = LinkedHashMap<String, com.example.data.CloudShopListing>()
+                    for (item in publicList) {
+                        val key = item.listingId.ifBlank { item.id }
+                        if (key.isNotBlank()) merged[key] = item
+                    }
+                    for (item in myList) {
+                        val key = item.listingId.ifBlank { item.id }
+                        if (key.isNotBlank()) merged[key] = item
+                    }
+                    merged.values.sortedByDescending { it.createdAtMs() }
+                }.collect { mergedList ->
+                    val json = JSONArray(mergedList.map { it.toJsonObject() }).toString()
+                    latestShopListingsJson = json
+                    webViewRef?.evaluateJavascript(
+                        "window.__VM_SHOP_LISTINGS__ = $json; window.dispatchEvent(new CustomEvent('vm-shop-listings-updated', { detail: $json }));",
+                        null
+                    )
+                }
+            } catch (_: Exception) {
+            }
+        }
+        launch {
+            try {
+                shopRepository.observeBusinessProfiles().collect { profiles ->
+                    val json = JSONArray(profiles.map { it.toJsonObject() }).toString()
+                    latestBusinessProfilesJson = json
+                    webViewRef?.evaluateJavascript(
+                        "window.__VM_BUSINESS_PROFILES__ = $json; window.dispatchEvent(new CustomEvent('vm-business-profiles-updated', { detail: $json }));",
+                        null
+                    )
+                }
+            } catch (_: Exception) {
+            }
+        }
+        launch {
+            try {
+                shopRepository.observeBusinessProducts().collect { products ->
+                    val json = JSONArray(products.map { it.toJsonObject() }).toString()
+                    latestBusinessProductsJson = json
+                    webViewRef?.evaluateJavascript(
+                        "window.__VM_BUSINESS_PRODUCTS__ = $json; window.dispatchEvent(new CustomEvent('vm-business-products-updated', { detail: $json }));",
+                        null
+                    )
                 }
             } catch (_: Exception) {
             }
@@ -911,48 +1012,18 @@ private fun VmChatAuthenticatedHost(
                                     }
                                 },
                                 onSubscribeChatMessages = { rawChatId ->
-                                    val cleanId = rawChatId.trim()
-                                    if (cleanId.isNotEmpty() && !cleanId.startsWith("saved_") && !messageObserverJobs.containsKey(cleanId)) {
-                                        val job = authScope.launch {
-                                            try {
-                                                socialRepository.observeMessages(cleanId, user.uid).collect { list ->
-                                                    val json = JSONArray(list.map { it.toJsonObject() }).toString()
-                                                    latestCloudMessagesByChat[cleanId] = json
-                                                    val quotedId = JSONObject.quote(cleanId)
-                                                    activity.runOnUiThread {
-                                                        webViewRef?.evaluateJavascript(
-                                                            "window.__VM_CLOUD_MESSAGES__ = window.__VM_CLOUD_MESSAGES__ || {}; window.__VM_CLOUD_MESSAGES__[$quotedId] = $json; window.dispatchEvent(new CustomEvent('vm-cloud-messages-updated', { detail: { chatId: $quotedId, messages: $json } }));",
-                                                            null
-                                                        )
-                                                    }
-                                                    if (isAppInForeground && activeOpenChatId == cleanId && readReceiptsEnabled &&
-                                                        list.any { it.senderId.isNotBlank() && it.senderId != user.uid }
-                                                    ) {
-                                                        launch(Dispatchers.IO) {
-                                                            socialRepository.markChatRead(cleanId)
-                                                        }
-                                                    }
-                                                }
-                                            } catch (_: Exception) {
-                                                messageObserverJobs.remove(cleanId)
-                                            }
-                                        }
-                                        val existingJob = messageObserverJobs.putIfAbsent(cleanId, job)
-                                        if (existingJob != null) {
-                                            job.cancel()
-                                        }
-                                    }
+                                    ensureChatMessageSubscription(rawChatId)
                                 },
                                 onUnsubscribeChatMessages = { rawChatId ->
                                     val cleanId = rawChatId.trim()
-                                    if (cleanId.isNotEmpty()) {
+                                    if (cleanId.isNotEmpty() && !warmSubscribedChatIds.contains(cleanId)) {
                                         messageObserverJobs.remove(cleanId)?.cancel()
                                     }
                                 },
                                 onSendChatMessage = { chatId, type, body, mediaUrl, viewOnce, previewText ->
                                     try {
                                         runBlocking(Dispatchers.IO) {
-                                            withTimeout(15_000L) {
+                                            withTimeout(12_000L) {
                                                 val result = socialRepository.sendMessage(
                                                     chatId = chatId,
                                                     type = type,
@@ -986,10 +1057,12 @@ private fun VmChatAuthenticatedHost(
                                 },
                                 onSendChatMessageAsync = { requestId, chatId, type, body, mediaUrl, viewOnce, previewText ->
                                     authScope.launch(Dispatchers.IO) {
+                                        val cleanChatId = chatId.trim()
+                                        var sentMessageJson: JSONObject? = null
                                         val payloadJson = try {
-                                            withTimeout(18_000L) {
+                                            withTimeout(12_000L) {
                                                 val result = socialRepository.sendMessage(
-                                                    chatId = chatId,
+                                                    chatId = cleanChatId,
                                                     type = type,
                                                     body = body,
                                                     mediaUrl = mediaUrl,
@@ -998,15 +1071,19 @@ private fun VmChatAuthenticatedHost(
                                                 )
                                                 result.fold(
                                                     onSuccess = { msg ->
+                                                        val msgJson = msg.toJsonObject()
+                                                        sentMessageJson = msgJson
                                                         JSONObject()
                                                             .put("requestId", requestId)
+                                                            .put("reqId", requestId)
                                                             .put("ok", true)
-                                                            .put("message", msg.toJsonObject())
+                                                            .put("message", msgJson)
                                                             .toString()
                                                     },
                                                     onFailure = { err ->
                                                         JSONObject()
                                                             .put("requestId", requestId)
+                                                            .put("reqId", requestId)
                                                             .put("ok", false)
                                                             .put("error", err.localizedMessage ?: "Failed to send message")
                                                             .toString()
@@ -1016,13 +1093,38 @@ private fun VmChatAuthenticatedHost(
                                         } catch (e: Exception) {
                                             JSONObject()
                                                 .put("requestId", requestId)
+                                                .put("reqId", requestId)
                                                 .put("ok", false)
                                                 .put("error", e.localizedMessage ?: "Failed to send message")
                                                 .toString()
                                         }
+                                        val extraUpdateScript = sentMessageJson?.let { msgJson ->
+                                            val currentArr = try {
+                                                JSONArray(latestCloudMessagesByChat[cleanChatId] ?: "[]")
+                                            } catch (_: Exception) {
+                                                JSONArray()
+                                            }
+                                            val newId = msgJson.optString("id", "")
+                                            var exists = false
+                                            for (idx in 0 until currentArr.length()) {
+                                                if (currentArr.optJSONObject(idx)?.optString("id") == newId) {
+                                                    exists = true
+                                                    break
+                                                }
+                                            }
+                                            if (!exists && cleanChatId.isNotEmpty()) {
+                                                currentArr.put(msgJson)
+                                                val updatedJson = currentArr.toString()
+                                                latestCloudMessagesByChat[cleanChatId] = updatedJson
+                                                val quotedId = JSONObject.quote(cleanChatId)
+                                                "window.__VM_CLOUD_MESSAGES__ = window.__VM_CLOUD_MESSAGES__ || {}; window.__VM_CLOUD_MESSAGES__[$quotedId] = $updatedJson; window.dispatchEvent(new CustomEvent('vm-cloud-messages-updated', { detail: { chatId: $quotedId, messages: $updatedJson } }));"
+                                            } else {
+                                                ""
+                                            }
+                                        }.orEmpty()
                                         activity.runOnUiThread {
                                             webViewRef?.evaluateJavascript(
-                                                "window.dispatchEvent(new CustomEvent('vm-send-result', { detail: $payloadJson }));",
+                                                "window.dispatchEvent(new CustomEvent('vm-send-result', { detail: $payloadJson }));$extraUpdateScript",
                                                 null
                                             )
                                         }
@@ -1072,6 +1174,83 @@ private fun VmChatAuthenticatedHost(
                                 onOpenVideoPlayer = {
                                     activity.runOnUiThread {
                                         showVideoPlayer = true
+                                    }
+                                },
+                                shopListingsJsonProvider = { latestShopListingsJson },
+                                businessProfilesJsonProvider = { latestBusinessProfilesJson },
+                                businessProductsJsonProvider = { latestBusinessProductsJson },
+                                onUpsertShopListing = { listingJson ->
+                                    try {
+                                        runBlocking(Dispatchers.IO) {
+                                            withTimeout(10_000L) {
+                                                shopRepository.upsertShopListing(listingJson).fold(
+                                                    onSuccess = { id ->
+                                                        JSONObject().put("ok", true).put("id", id).toString()
+                                                    },
+                                                    onFailure = { err ->
+                                                        JSONObject().put("ok", false).put("error", err.localizedMessage ?: "Failed to save product").toString()
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    } catch (e: Exception) {
+                                        JSONObject().put("ok", false).put("error", e.localizedMessage ?: "Failed to save product").toString()
+                                    }
+                                },
+                                onUpdateShopListingStatus = { listingId, status ->
+                                    authScope.launch(Dispatchers.IO) {
+                                        shopRepository.updateShopListingStatus(listingId, status)
+                                    }
+                                },
+                                onDeleteShopListing = { listingId ->
+                                    authScope.launch(Dispatchers.IO) {
+                                        shopRepository.deleteShopListing(listingId)
+                                    }
+                                },
+                                onIncrementShopListingCounter = { listingId, field, delta, autoHide ->
+                                    authScope.launch(Dispatchers.IO) {
+                                        shopRepository.incrementShopListingCounter(listingId, field, delta, autoHide)
+                                    }
+                                },
+                                onUpsertBusinessProfile = { profileJson ->
+                                    try {
+                                        runBlocking(Dispatchers.IO) {
+                                            withTimeout(10_000L) {
+                                                shopRepository.upsertBusinessProfile(profileJson).fold(
+                                                    onSuccess = {
+                                                        JSONObject().put("ok", true).toString()
+                                                    },
+                                                    onFailure = { err ->
+                                                        JSONObject().put("ok", false).put("error", err.localizedMessage ?: "Failed to save business profile").toString()
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    } catch (e: Exception) {
+                                        JSONObject().put("ok", false).put("error", e.localizedMessage ?: "Failed to save business profile").toString()
+                                    }
+                                },
+                                onUpsertBusinessProduct = { productJson ->
+                                    try {
+                                        runBlocking(Dispatchers.IO) {
+                                            withTimeout(10_000L) {
+                                                shopRepository.upsertBusinessProduct(productJson).fold(
+                                                    onSuccess = { id ->
+                                                        JSONObject().put("ok", true).put("id", id).toString()
+                                                    },
+                                                    onFailure = { err ->
+                                                        JSONObject().put("ok", false).put("error", err.localizedMessage ?: "Failed to save product").toString()
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    } catch (e: Exception) {
+                                        JSONObject().put("ok", false).put("error", e.localizedMessage ?: "Failed to save product").toString()
+                                    }
+                                },
+                                onDeleteBusinessProduct = { productId ->
+                                    authScope.launch(Dispatchers.IO) {
+                                        shopRepository.deleteBusinessProduct(productId)
                                     }
                                 },
                             )
@@ -1183,8 +1362,15 @@ private fun VmChatAuthenticatedHost(
                             super.onPageFinished(view, url)
                             isWebViewLoaded = true
                             webViewLoadProgress = 100
+                            val cachedMsgsInit = buildString {
+                                append("window.__VM_CLOUD_MESSAGES__ = window.__VM_CLOUD_MESSAGES__ || {};")
+                                for ((cid, mjson) in latestCloudMessagesByChat) {
+                                    val qid = JSONObject.quote(cid)
+                                    append("window.__VM_CLOUD_MESSAGES__[$qid] = $mjson;")
+                                }
+                            }
                             view?.evaluateJavascript(
-                                "window.__VM_NATIVE_FIREBASE_USER__ = $latestUserJson; window.__VM_LIVE_CONFIG__ = $latestLiveConfigJson; window.__VM_DIRECTORY_USERS__ = $latestDirectoryUsersJson; window.__VM_CLOUD_CHATS__ = $latestCloudChatsJson; window.__VM_BG_MUSIC_STATE__ = $latestBgMusicStateJson; window.dispatchEvent(new Event('vm-native-auth-changed')); window.dispatchEvent(new CustomEvent('vm-live-config-updated', { detail: $latestLiveConfigJson })); window.dispatchEvent(new CustomEvent('vm-directory-users-updated', { detail: $latestDirectoryUsersJson })); window.dispatchEvent(new CustomEvent('vm-cloud-chats-updated', { detail: $latestCloudChatsJson })); window.dispatchEvent(new CustomEvent('vm-music-state', { detail: $latestBgMusicStateJson }));",
+                                "$cachedMsgsInit window.__VM_NATIVE_FIREBASE_USER__ = $latestUserJson; window.__VM_LIVE_CONFIG__ = $latestLiveConfigJson; window.__VM_DIRECTORY_USERS__ = $latestDirectoryUsersJson; window.__VM_CLOUD_CHATS__ = $latestCloudChatsJson; window.__VM_SHOP_LISTINGS__ = $latestShopListingsJson; window.__VM_BUSINESS_PROFILES__ = $latestBusinessProfilesJson; window.__VM_BUSINESS_PRODUCTS__ = $latestBusinessProductsJson; window.__VM_BG_MUSIC_STATE__ = $latestBgMusicStateJson; window.dispatchEvent(new Event('vm-native-auth-changed')); window.dispatchEvent(new CustomEvent('vm-live-config-updated', { detail: $latestLiveConfigJson })); window.dispatchEvent(new CustomEvent('vm-directory-users-updated', { detail: $latestDirectoryUsersJson })); window.dispatchEvent(new CustomEvent('vm-cloud-chats-updated', { detail: $latestCloudChatsJson })); window.dispatchEvent(new CustomEvent('vm-shop-listings-updated', { detail: $latestShopListingsJson })); window.dispatchEvent(new CustomEvent('vm-business-profiles-updated', { detail: $latestBusinessProfilesJson })); window.dispatchEvent(new CustomEvent('vm-business-products-updated', { detail: $latestBusinessProductsJson })); window.dispatchEvent(new CustomEvent('vm-music-state', { detail: $latestBgMusicStateJson }));",
                                 null
                             )
                         }

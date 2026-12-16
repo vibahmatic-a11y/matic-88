@@ -401,7 +401,12 @@ internal fun AdminLiveConfigDialog(
 ) {
     var versionCodeText by remember(initialConfig) { mutableStateOf(initialConfig.latestVersionCode.toString()) }
     var versionNameText by remember(initialConfig) { mutableStateOf(initialConfig.latestVersionName) }
-    var updateUrlText by remember(initialConfig) { mutableStateOf(initialConfig.updateUrl) }
+    var updateUrlText by remember(initialConfig) {
+        mutableStateOf(
+            DeveloperDiagnostics.normalizeUpgradeDownloadUrl(initialConfig.updateUrl)
+                .ifBlank { DeveloperDiagnostics.DEFAULT_GITHUB_RELEASE_APK_URL }
+        )
+    }
     var announcementTitleText by remember(initialConfig) { mutableStateOf(initialConfig.announcementTitle) }
     var announcementBodyText by remember(initialConfig) { mutableStateOf(initialConfig.announcementText) }
     var airtelEnabled by remember(initialConfig) { mutableStateOf(initialConfig.airtelLiveEnabled) }

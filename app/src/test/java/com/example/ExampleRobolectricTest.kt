@@ -38,6 +38,7 @@ import com.example.ui.liveconfig.SupportVmChatDialog
 import com.example.ui.theme.VmChatTheme
 import com.example.ui.video.VmVideoLibraryScreen
 import com.example.ui.video.VmVideoPlaybackScreen
+import com.example.ui.video.findActivity
 import com.example.video.VideoSourceType
 import com.example.video.VmVideoItem
 import com.example.video.VmVideoLibraryRepository
@@ -1094,5 +1095,122 @@ class ExampleRobolectricTest {
         assertFalse("Arcade slots should not dynamically scale up/down during spin", vmChatHtml.contains("scale(1.18)"))
         assertFalse("Inner ring nodes should not dynamically scale up/down during spin", vmChatHtml.contains("scale(1.16)"))
     }
+
+    @Test
+    fun `admin live config dialog prefills github apk url and findActivity unwraps dialog wrappers`() {
+        val baseActivity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
+        val wrapped = android.view.ContextThemeWrapper(baseActivity, android.R.style.Theme_Material)
+        val doubleWrapped = android.view.ContextThemeWrapper(wrapped, android.R.style.Theme_DeviceDefault)
+        assertEquals(baseActivity, doubleWrapped.findActivity())
+
+        var publishedUrl = ""
+        composeTestRule.setContent {
+            VmChatTheme {
+                com.example.ui.liveconfig.AdminLiveConfigDialog(
+                    initialConfig = LiveConfig(
+                        latestVersionCode = 8L,
+                        latestVersionName = "1.8",
+                        updateUrl = "https://vm-chat-sever.onrender.com/vmchat.apk",
+                    ),
+                    isPublishing = false,
+                    publishMessage = null,
+                    onPublish = { _, _, url, _, _, _, _, _, _ -> publishedUrl = url },
+                    onDismiss = {},
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText(
+            com.example.data.DeveloperDiagnostics.DEFAULT_GITHUB_RELEASE_APK_URL
+        ).performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("admin_publish_live_button").performClick()
+        assertEquals(
+            com.example.data.DeveloperDiagnostics.DEFAULT_GITHUB_RELEASE_APK_URL,
+            publishedUrl,
+        )
+    }
+
+    @Test
+    fun `shared shop and business models serialize cleanly and expose bridge javascript methods`() {
+        val listing = com.example.data.CloudShopListing(
+            id = "mk_101",
+            listingId = "mk_101",
+            sellerUid = "seller_a",
+            sellerName = "Shop Owner",
+            title = "Bluetooth Speaker",
+            priceUgx = 85_000L,
+            district = "Kampala",
+            status = "active",
+            viewsCount = 12L,
+        )
+        val listingJson = listing.toJsonObject()
+        assertEquals("mk_101", listingJson.optString("id"))
+        assertEquals("seller_a", listingJson.optString("sellerUid"))
+        assertEquals("Bluetooth Speaker", listingJson.optString("title"))
+        assertEquals(85_000L, listingJson.optLong("priceUgx"))
+        assertEquals("active", listingJson.optString("status"))
+        assertEquals(12L, listingJson.optLong("viewsCount"))
+
+        val profile = com.example.data.CloudBusinessProfile(
+            id = "seller_a",
+            ownerUid = "seller_a",
+            businessName = "Kampala Electronics",
+            automatedRepliesEnabled = true,
+            quickReplies = listOf("Available in stock", "Free delivery in CBD"),
+        )
+        val profileJson = profile.toJsonObject()
+        assertEquals("seller_a", profileJson.optString("ownerUid"))
+        assertEquals("Kampala Electronics", profileJson.optString("businessName"))
+        assertTrue(profileJson.optBoolean("automatedRepliesEnabled"))
+        assertEquals(2, profileJson.getJSONArray("quickReplies").length())
+
+        val product = com.example.data.CloudBusinessProduct(
+            id = "prod_1",
+            productId = "prod_1",
+            businessId = "seller_a",
+            ownerUid = "seller_a",
+            title = "Fast Charger",
+            priceUgx = 35_000L,
+            inStock = true,
+        )
+        val productJson = product.toJsonObject()
+        assertEquals("prod_1", productJson.optString("id"))
+        assertEquals("Fast Charger", productJson.optString("title"))
+        assertEquals(35_000L, productJson.optLong("priceUgx"))
+        assertTrue(productJson.optBoolean("inStock"))
+
+        val declaredNames = VmChatAndroidBridge::class.java.declaredMethods
+            .filter { it.isAnnotationPresent(JavascriptInterface::class.java) }
+            .map { it.name }
+            .toSet()
+        val expectedShopMethods = listOf(
+            "getShopListingsJson",
+            "upsertShopListingJson",
+            "updateShopListingStatus",
+            "deleteShopListing",
+            "incrementShopListingCounter",
+            "getBusinessProfilesJson",
+            "upsertBusinessProfileJson",
+            "getBusinessProductsJson",
+            "upsertBusinessProductJson",
+            "deleteBusinessProduct",
+        )
+        for (methodName in expectedShopMethods) {
+            assertTrue("Missing @JavascriptInterface $methodName", declaredNames.contains(methodName))
+        }
+    }
+
+    @Test
+    fun `fast chat sync voice note responsiveness and shared shop markers exist in html`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val vmChatHtml = context.assets.open("www/VM-Chat.html").bufferedReader().use { it.readText() }
+        assertTrue(vmChatHtml.contains("t?.reqId||t?.requestId"))
+        assertTrue(vmChatHtml.contains("VmIngestShopListings"))
+        assertTrue(vmChatHtml.contains("VmIngestBusinessProfiles"))
+        assertTrue(vmChatHtml.contains("VmIngestBusinessProducts"))
+        assertTrue(vmChatHtml.contains("__vmRecToken"))
+        assertTrue(vmChatHtml.contains("t===_l()?.uid||Al()"))
+    }
 }
+
 

@@ -419,6 +419,16 @@ internal class VmChatAndroidBridge(
     private val onReportUserActivity: (String, Boolean, Boolean, String, String, String) -> Unit = { _, _, _, _, _, _ -> },
     private val onActiveChatChanged: (String) -> Unit = {},
     private val onOpenVideoPlayer: () -> Unit = {},
+    private val shopListingsJsonProvider: () -> String = { "[]" },
+    private val businessProfilesJsonProvider: () -> String = { "[]" },
+    private val businessProductsJsonProvider: () -> String = { "[]" },
+    private val onUpsertShopListing: (String) -> String = { """{"ok":false,"error":"Unavailable"}""" },
+    private val onUpdateShopListingStatus: (String, String) -> Unit = { _, _ -> },
+    private val onDeleteShopListing: (String) -> Unit = {},
+    private val onIncrementShopListingCounter: (String, String, Long, Boolean) -> Unit = { _, _, _, _ -> },
+    private val onUpsertBusinessProfile: (String) -> String = { """{"ok":false,"error":"Unavailable"}""" },
+    private val onUpsertBusinessProduct: (String) -> String = { """{"ok":false,"error":"Unavailable"}""" },
+    private val onDeleteBusinessProduct: (String) -> Unit = {},
 ) {
     private val activeTransfers = ConcurrentHashMap<String, ActivePhoneFileTransfer>()
     private val activeCacheTransfers = ConcurrentHashMap<String, ActiveAppCacheTransfer>()
@@ -722,6 +732,80 @@ internal class VmChatAndroidBridge(
     fun setReadReceiptsEnabled(enabled: Boolean) {
         try {
             onSetReadReceiptsEnabled(enabled)
+        } catch (_: Exception) {
+        }
+    }
+
+    @JavascriptInterface
+    fun getShopListingsJson(): String = try {
+        shopListingsJsonProvider()
+    } catch (_: Exception) {
+        "[]"
+    }
+
+    @JavascriptInterface
+    fun upsertShopListingJson(listingJson: String): String = try {
+        onUpsertShopListing(listingJson)
+    } catch (e: Exception) {
+        JSONObject().put("ok", false).put("error", e.localizedMessage ?: "Failed to save product").toString()
+    }
+
+    @JavascriptInterface
+    fun updateShopListingStatus(listingId: String, status: String) {
+        try {
+            onUpdateShopListingStatus(listingId, status)
+        } catch (_: Exception) {
+        }
+    }
+
+    @JavascriptInterface
+    fun deleteShopListing(listingId: String) {
+        try {
+            onDeleteShopListing(listingId)
+        } catch (_: Exception) {
+        }
+    }
+
+    @JavascriptInterface
+    fun incrementShopListingCounter(listingId: String, field: String, delta: Int, autoHideThreshold: Boolean) {
+        try {
+            onIncrementShopListingCounter(listingId, field, delta.toLong(), autoHideThreshold)
+        } catch (_: Exception) {
+        }
+    }
+
+    @JavascriptInterface
+    fun getBusinessProfilesJson(): String = try {
+        businessProfilesJsonProvider()
+    } catch (_: Exception) {
+        "[]"
+    }
+
+    @JavascriptInterface
+    fun upsertBusinessProfileJson(profileJson: String): String = try {
+        onUpsertBusinessProfile(profileJson)
+    } catch (e: Exception) {
+        JSONObject().put("ok", false).put("error", e.localizedMessage ?: "Failed to save business profile").toString()
+    }
+
+    @JavascriptInterface
+    fun getBusinessProductsJson(): String = try {
+        businessProductsJsonProvider()
+    } catch (_: Exception) {
+        "[]"
+    }
+
+    @JavascriptInterface
+    fun upsertBusinessProductJson(productJson: String): String = try {
+        onUpsertBusinessProduct(productJson)
+    } catch (e: Exception) {
+        JSONObject().put("ok", false).put("error", e.localizedMessage ?: "Failed to save product").toString()
+    }
+
+    @JavascriptInterface
+    fun deleteBusinessProduct(productId: String) {
+        try {
+            onDeleteBusinessProduct(productId)
         } catch (_: Exception) {
         }
     }

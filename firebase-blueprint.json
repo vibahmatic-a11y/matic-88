@@ -424,6 +424,219 @@
         }
       },
       "required": ["userId", "displayName", "isOnline", "isTyping", "createdAt"]
+    },
+    "ShopListing": {
+      "title": "ShopListing",
+      "description": "Shared VM SHOP UG marketplace product listing visible across all authenticated VM Chat users.",
+      "type": "object",
+      "properties": {
+        "listingId": {
+          "type": "string",
+          "description": "Listing document ID."
+        },
+        "sellerUid": {
+          "type": "string",
+          "description": "Seller Firebase Auth UID."
+        },
+        "sellerName": {
+          "type": "string",
+          "description": "Seller display name."
+        },
+        "sellerAvatarColor": {
+          "type": "string",
+          "description": "Optional seller avatar monogram gradient."
+        },
+        "title": {
+          "type": "string",
+          "description": "Product name."
+        },
+        "description": {
+          "type": "string",
+          "description": "Detailed product description."
+        },
+        "category": {
+          "type": "string",
+          "description": "Marketplace category."
+        },
+        "priceUgx": {
+          "type": "integer",
+          "description": "Listing price in UGX."
+        },
+        "district": {
+          "type": "string",
+          "description": "Seller district."
+        },
+        "area": {
+          "type": "string",
+          "description": "Specific trading area."
+        },
+        "sellerPhone": {
+          "type": "string",
+          "description": "Seller contact phone number."
+        },
+        "whatsappPhone": {
+          "type": "string",
+          "description": "Optional WhatsApp number."
+        },
+        "photos": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Up to 4 product image URLs or compressed data URIs."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "sold", "hidden"],
+          "description": "Publication status."
+        },
+        "viewsCount": {
+          "type": "integer",
+          "description": "View counter."
+        },
+        "savesCount": {
+          "type": "integer",
+          "description": "Wishlist save counter."
+        },
+        "inquiriesCount": {
+          "type": "integer",
+          "description": "Buyer chat/call inquiry counter."
+        },
+        "reportsCount": {
+          "type": "integer",
+          "description": "Community moderation report counter."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last updated timestamp."
+        }
+      },
+      "required": ["listingId", "sellerUid", "sellerName", "title", "description", "category", "priceUgx", "district", "area", "sellerPhone", "photos", "status", "createdAt"]
+    },
+    "BusinessProfile": {
+      "title": "BusinessProfile",
+      "description": "Public VM Business Suite storefront profile visible to all authenticated VM Chat users.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "description": "Business owner UID matching document ID."
+        },
+        "businessName": {
+          "type": "string",
+          "description": "Storefront display name."
+        },
+        "category": {
+          "type": "string",
+          "description": "Business category."
+        },
+        "description": {
+          "type": "string",
+          "description": "Business bio."
+        },
+        "location": {
+          "type": "string",
+          "description": "Store location."
+        },
+        "contactPhone": {
+          "type": "string",
+          "description": "Business phone."
+        },
+        "businessHours": {
+          "type": "string",
+          "description": "Operating hours."
+        },
+        "welcomeMessage": {
+          "type": "string",
+          "description": "Greeting template."
+        },
+        "awayMessage": {
+          "type": "string",
+          "description": "Away template."
+        },
+        "automatedRepliesEnabled": {
+          "type": "boolean",
+          "description": "Auto-reply toggle."
+        },
+        "quickReplies": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Quick reply snippets."
+        },
+        "avatarColor": {
+          "type": "string",
+          "description": "Storefront avatar color."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerUid", "businessName", "category", "createdAt"]
+    },
+    "BusinessProduct": {
+      "title": "BusinessProduct",
+      "description": "Product in a VM Business Suite catalog visible to all authenticated users.",
+      "type": "object",
+      "properties": {
+        "productId": {
+          "type": "string",
+          "description": "Product document ID."
+        },
+        "businessId": {
+          "type": "string",
+          "description": "Business ID (owner UID)."
+        },
+        "ownerUid": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "title": {
+          "type": "string",
+          "description": "Product title."
+        },
+        "description": {
+          "type": "string",
+          "description": "Product description."
+        },
+        "category": {
+          "type": "string",
+          "description": "Product category."
+        },
+        "priceUgx": {
+          "type": "integer",
+          "description": "Unit price in UGX."
+        },
+        "inStock": {
+          "type": "boolean",
+          "description": "Availability flag."
+        },
+        "badgeColor": {
+          "type": "string",
+          "description": "Badge gradient or hex color."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["productId", "businessId", "ownerUid", "title", "category", "priceUgx", "inStock", "createdAt"]
     }
   },
   "firestore": {
@@ -462,6 +675,24 @@
         "$ref": "#/entities/LiveConfig"
       },
       "description": "Live remote configuration document (/app_config/live) readable by signed-in users and writable only by verified admin."
+    },
+    "/shop_listings/{listingId}": {
+      "schema": {
+        "$ref": "#/entities/ShopListing"
+      },
+      "description": "Shared VM SHOP UG marketplace product listings visible to all signed-in users."
+    },
+    "/business_profiles/{ownerUid}": {
+      "schema": {
+        "$ref": "#/entities/BusinessProfile"
+      },
+      "description": "Public VM Business Suite storefronts visible to all signed-in users."
+    },
+    "/business_products/{productId}": {
+      "schema": {
+        "$ref": "#/entities/BusinessProduct"
+      },
+      "description": "Shared VM Business Suite product catalogs visible to all signed-in users."
     }
   }
 }

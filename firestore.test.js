@@ -798,5 +798,139 @@ test("UserDirectory presence and Chat delivery/read receipts: owner presence & s
   );
 });
 
+test("ShopListings & Business Catalog: published products are visible to everyone; ownership & bounds enforced", async () => {
+  const created = new Date(Date.now() - 5000);
+  const unauthDb = testEnv.unauthenticatedContext().firestore(DATABASE_ID);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore(DATABASE_ID);
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore(DATABASE_ID);
+
+  // Unauthenticated reads/writes must fail
+  await assertFails(
+    unauthDb.collection("shop_listings").where("status", "in", ["active", "sold"]).get()
+  );
+
+  const listingId = "mk_alice_phone_01";
+  await assertSucceeds(
+    aliceDb.collection("shop_listings").doc(listingId).set({
+      listingId,
+      sellerUid: ALICE_UID,
+      sellerName: "Alice Electronics",
+      sellerAvatarColor: "#0d9d14",
+      title: "Samsung Galaxy A55",
+      description: "Clean UK used Samsung Galaxy A55 128GB in Kampala with original charger.",
+      category: "Phones & Electronics",
+      priceUgx: 850000,
+      district: "Kampala",
+      area: "Kampala Road",
+      sellerPhone: "+256755000111",
+      whatsappPhone: "+256755000111",
+      photos: ["data:image/jpeg;base64,/9j/4AAQ"],
+      status: "active",
+      viewsCount: 0,
+      savesCount: 0,
+      inquiriesCount: 0,
+      reportsCount: 0,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Another user (Bob) sees Alice's published shop product in the shared feed!
+  const bobFeed = await assertSucceeds(
+    bobDb.collection("shop_listings").where("status", "in", ["active", "sold"]).limit(150).get()
+  );
+  if (bobFeed.size !== 1) {
+    throw new Error(`Expected Bob to see 1 shop listing from Alice, got ${bobFeed.size}`);
+  }
+
+  // Seller Alice can query her own listings (including if marked hidden/sold) and update details
+  await assertSucceeds(
+    aliceDb.collection("shop_listings").where("sellerUid", "==", ALICE_UID).limit(100).get()
+  );
+  await assertSucceeds(
+    aliceDb.collection("shop_listings").doc(listingId).update({
+      priceUgx: 820000,
+      status: "sold",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Bob can increment view/inquiry counter, but CANNOT hijack Alice's listing title, price, or delete it
+  await assertSucceeds(
+    bobDb.collection("shop_listings").doc(listingId).update({
+      viewsCount: 1,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    bobDb.collection("shop_listings").doc(listingId).update({
+      priceUgx: 100,
+      title: "Hijacked",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(bobDb.collection("shop_listings").doc(listingId).delete());
+
+  // Cannot create shop listing spoofing another sellerUid
+  await assertFails(
+    bobDb.collection("shop_listings").doc("mk_spoof_01").set({
+      listingId: "mk_spoof_01",
+      sellerUid: ALICE_UID,
+      sellerName: "Spoof",
+      title: "Spoof Product",
+      description: "Trying to list under Alice UID",
+      category: "Other",
+      priceUgx: 5000,
+      district: "Kampala",
+      area: "Ntinda",
+      sellerPhone: "+256700000000",
+      photos: ["https://example.com/p.jpg"],
+      status: "active",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Business storefronts and catalog products are visible to everyone
+  await assertSucceeds(
+    aliceDb.collection("business_profiles").doc(ALICE_UID).set({
+      ownerUid: ALICE_UID,
+      businessName: "Alice Tech Store",
+      category: "Electronics",
+      description: "Phones and accessories in Kampala",
+      location: "Mabiriizi Complex",
+      contactPhone: "+256755000111",
+      automatedRepliesEnabled: false,
+      quickReplies: ["Welcome to Alice Tech!"],
+      avatarColor: "#0d9d14",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("business_products").doc("prod_01").set({
+      productId: "prod_01",
+      businessId: ALICE_UID,
+      ownerUid: ALICE_UID,
+      title: "Fast Charger 45W",
+      description: "Original USB-C PD charger",
+      category: "Accessories",
+      priceUgx: 45000,
+      inStock: true,
+      badgeColor: "#0d9d14",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  const bobBizList = await assertSucceeds(bobDb.collection("business_profiles").limit(100).get());
+  const bobProdList = await assertSucceeds(bobDb.collection("business_products").limit(200).get());
+  if (bobBizList.size !== 1 || bobProdList.size !== 1) {
+    throw new Error(`Expected Bob to see Alice's storefront and product`);
+  }
+  await assertFails(bobDb.collection("business_products").doc("prod_01").delete());
+});
+
+
 
 

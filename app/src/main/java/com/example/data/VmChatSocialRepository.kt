@@ -232,6 +232,7 @@ class VmChatSocialRepository(
     private val cachedDisplayNamesByUid = ConcurrentHashMap<String, String>()
     private val lastMarkedDeliveredByChat = ConcurrentHashMap<String, Long>()
     private val lastMarkedReadByChat = ConcurrentHashMap<String, Long>()
+    private val activityDocInitialized = ConcurrentHashMap<String, Boolean>()
 
     private fun requireUid(): String {
         val uid = auth.currentUser?.uid
@@ -355,7 +356,7 @@ class VmChatSocialRepository(
                 .document(chatId)
                 .collection("messages")
                 .whereArrayContains("memberIds", uid)
-                .limit(200)
+                .limit(250)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.documents
@@ -656,6 +657,14 @@ class VmChatSocialRepository(
             batch.commit().await()
 
             val localTs = Timestamp.now()
+            cachedRoomsById[cleanChatId] = chatRoom.copy(
+                lastSenderId = uid,
+                lastSenderName = senderName,
+                lastMessageText = safePreview,
+                lastMessageType = safeType.take(32),
+                lastMessageAt = localTs,
+                updatedAt = localTs,
+            )
             val savedMsg = CloudChatMessage(
                 id = messageId,
                 messageId = messageId,
@@ -805,41 +814,45 @@ class VmChatSocialRepository(
             val cleanTarget = activeTargetName.trim().take(80)
             val cleanPreview = if (isTyping) typingPreview.trim().take(200) else ""
 
-            val cachedExists = try {
+            val updatePayload = mapOf(
+                "displayName" to displayName,
+                "isOnline" to isOnline,
+                "isTyping" to isTyping,
+                "activeChatId" to cleanChatId,
+                "activeTargetName" to cleanTarget,
+                "typingPreview" to cleanPreview,
+                "screen" to cleanScreen,
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            val knownInitialized = activityDocInitialized[uid] == true || try {
                 docRef.get(Source.CACHE).await().exists()
             } catch (_: Exception) {
                 false
             }
-            val exists = if (cachedExists) true else docRef.get().await().exists()
-            if (!exists) {
-                docRef.set(
-                    mapOf(
-                        "userId" to uid,
-                        "displayName" to displayName,
-                        "isOnline" to isOnline,
-                        "isTyping" to isTyping,
-                        "activeChatId" to cleanChatId,
-                        "activeTargetName" to cleanTarget,
-                        "typingPreview" to cleanPreview,
-                        "screen" to cleanScreen,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp(),
-                    )
-                ).await()
+            if (knownInitialized) {
+                activityDocInitialized[uid] = true
+                try {
+                    docRef.update(updatePayload).await()
+                    return
+                } catch (updateErr: FirebaseFirestoreException) {
+                    if (updateErr.code != FirebaseFirestoreException.Code.NOT_FOUND) throw updateErr
+                }
             } else {
-                docRef.update(
-                    mapOf(
-                        "displayName" to displayName,
-                        "isOnline" to isOnline,
-                        "isTyping" to isTyping,
-                        "activeChatId" to cleanChatId,
-                        "activeTargetName" to cleanTarget,
-                        "typingPreview" to cleanPreview,
-                        "screen" to cleanScreen,
-                        "updatedAt" to FieldValue.serverTimestamp(),
-                    )
-                ).await()
+                try {
+                    docRef.update(updatePayload).await()
+                    activityDocInitialized[uid] = true
+                    return
+                } catch (updateErr: FirebaseFirestoreException) {
+                    if (updateErr.code != FirebaseFirestoreException.Code.NOT_FOUND) throw updateErr
+                }
             }
+            docRef.set(
+                updatePayload + mapOf(
+                    "userId" to uid,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            activityDocInitialized[uid] = true
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

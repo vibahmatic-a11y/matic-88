@@ -90,6 +90,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -97,6 +98,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -145,6 +149,12 @@ private data class VmGestureHudState(
 
 private val SPEED_STEPS = listOf(0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f, 4.0f)
 
+internal tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is android.content.ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
 @androidx.annotation.OptIn(UnstableApi::class)
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -154,7 +164,8 @@ internal fun VmVideoPlaybackScreen(
     onBackToLibrary: () -> Unit,
 ) {
     val context = LocalContext.current
-    val activity = context as? Activity
+    val activity = remember(context) { context.findActivity() }
+    val configuration = LocalConfiguration.current
     val audioManager = remember(context) {
         context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     }
@@ -355,7 +366,7 @@ internal fun VmVideoPlaybackScreen(
     }
 
     // Unlock sensor rotation only while inside the active video player; restore portrait on exit
-    androidx.compose.runtime.DisposableEffect(Unit) {
+    androidx.compose.runtime.DisposableEffect(activity) {
         try {
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR
         } catch (_: Exception) {
@@ -363,6 +374,11 @@ internal fun VmVideoPlaybackScreen(
         onDispose {
             try {
                 activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                val win = activity?.window
+                if (win != null) {
+                    WindowCompat.getInsetsController(win, win.decorView)
+                        .show(WindowInsetsCompat.Type.systemBars())
+                }
             } catch (_: Exception) {
             }
         }
@@ -755,12 +771,25 @@ internal fun VmVideoPlaybackScreen(
                             }
                             IconButton(
                                 onClick = {
-                                    val isLandscape = (activity?.resources?.configuration?.orientation
-                                        == android.content.res.Configuration.ORIENTATION_LANDSCAPE)
-                                    activity?.requestedOrientation = if (isLandscape) {
-                                        ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-                                    } else {
-                                        ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                                    val targetLandscape = configuration.orientation != android.content.res.Configuration.ORIENTATION_LANDSCAPE
+                                    try {
+                                        activity?.requestedOrientation = if (targetLandscape) {
+                                            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                                        } else {
+                                            ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                                        }
+                                        val win = activity?.window
+                                        if (win != null) {
+                                            val controller = WindowCompat.getInsetsController(win, win.decorView)
+                                            if (targetLandscape) {
+                                                controller.systemBarsBehavior =
+                                                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                                                controller.hide(WindowInsetsCompat.Type.systemBars())
+                                            } else {
+                                                controller.show(WindowInsetsCompat.Type.systemBars())
+                                            }
+                                        }
+                                    } catch (_: Exception) {
                                     }
                                 },
                                 modifier = Modifier

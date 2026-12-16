@@ -390,5 +390,204 @@ service cloud.firestore {
 
       allow delete: if false;
     }
+
+    function isValidPhotoUrlOrData(url) {
+      return url is string &&
+             url.size() >= 10 &&
+             url.size() <= 220000 &&
+             (url.matches('^https://.*') || url.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$'));
+    }
+
+    function isValidPhotoList(list) {
+      return list is list &&
+             list.size() >= 1 &&
+             list.size() <= 4 &&
+             isValidPhotoUrlOrData(list[0]) &&
+             (list.size() <= 1 || isValidPhotoUrlOrData(list[1])) &&
+             (list.size() <= 2 || isValidPhotoUrlOrData(list[2])) &&
+             (list.size() <= 3 || isValidPhotoUrlOrData(list[3]));
+    }
+
+    function isValidShopListing(data, listingId) {
+      return data.listingId is string &&
+             data.listingId == listingId &&
+             data.sellerUid is string &&
+             data.sellerUid.size() >= 1 &&
+             data.sellerUid.size() <= 128 &&
+             data.sellerName is string &&
+             data.sellerName.size() >= 1 &&
+             data.sellerName.size() <= 60 &&
+             (!('sellerAvatarColor' in data) || (data.sellerAvatarColor is string && data.sellerAvatarColor.size() <= 40)) &&
+             data.title is string &&
+             data.title.size() >= 3 &&
+             data.title.size() <= 90 &&
+             data.description is string &&
+             data.description.size() >= 10 &&
+             data.description.size() <= 1500 &&
+             data.category is string &&
+             data.category.size() >= 1 &&
+             data.category.size() <= 60 &&
+             data.priceUgx is int &&
+             data.priceUgx >= 100 &&
+             data.priceUgx <= 2000000000 &&
+             data.district is string &&
+             data.district.size() >= 2 &&
+             data.district.size() <= 60 &&
+             data.area is string &&
+             data.area.size() >= 2 &&
+             data.area.size() <= 80 &&
+             data.sellerPhone is string &&
+             data.sellerPhone.size() >= 7 &&
+             data.sellerPhone.size() <= 20 &&
+             (!('whatsappPhone' in data) || (data.whatsappPhone is string && data.whatsappPhone.size() <= 20)) &&
+             isValidPhotoList(data.photos) &&
+             data.status in ['active', 'sold', 'hidden'] &&
+             (!('viewsCount' in data) || (data.viewsCount is int && data.viewsCount >= 0 && data.viewsCount <= 10000000)) &&
+             (!('savesCount' in data) || (data.savesCount is int && data.savesCount >= 0 && data.savesCount <= 10000000)) &&
+             (!('inquiriesCount' in data) || (data.inquiriesCount is int && data.inquiriesCount >= 0 && data.inquiriesCount <= 10000000)) &&
+             (!('reportsCount' in data) || (data.reportsCount is int && data.reportsCount >= 0 && data.reportsCount <= 1000)) &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             (!('updatedAt' in data) || (data.updatedAt is timestamp && data.updatedAt <= request.time));
+    }
+
+    match /shop_listings/{listingId} {
+      allow get: if isValidId(listingId) &&
+                    isSignedIn() &&
+                    (existing().status in ['active', 'sold'] ||
+                     existing().sellerUid == request.auth.uid ||
+                     isVerifiedAdmin());
+      allow list: if isSignedIn() &&
+                     (existing().status in ['active', 'sold'] ||
+                      existing().sellerUid == request.auth.uid ||
+                      isVerifiedAdmin());
+
+      allow create: if isSignedIn() &&
+                       isValidId(listingId) &&
+                       incoming().keys().hasAll(['listingId', 'sellerUid', 'sellerName', 'title', 'description', 'category', 'priceUgx', 'district', 'area', 'sellerPhone', 'photos', 'status', 'createdAt']) &&
+                       incoming().keys().hasOnly(['listingId', 'sellerUid', 'sellerName', 'sellerAvatarColor', 'title', 'description', 'category', 'priceUgx', 'district', 'area', 'sellerPhone', 'whatsappPhone', 'photos', 'status', 'viewsCount', 'savesCount', 'inquiriesCount', 'reportsCount', 'createdAt', 'updatedAt']) &&
+                       incoming().sellerUid == request.auth.uid &&
+                       incoming().status == 'active' &&
+                       isValidShopListing(incoming(), listingId);
+
+      allow update: if isSignedIn() &&
+                       isValidId(listingId) &&
+                       isValidShopListing(incoming(), listingId) &&
+                       incoming().listingId == existing().listingId &&
+                       incoming().sellerUid == existing().sellerUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (
+                           (existing().sellerUid == request.auth.uid || isVerifiedAdmin()) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['sellerName', 'sellerAvatarColor', 'title', 'description', 'category', 'priceUgx', 'district', 'area', 'sellerPhone', 'whatsappPhone', 'photos', 'status', 'updatedAt'])
+                         ) ||
+                         (
+                           incoming().diff(existing()).affectedKeys().hasOnly(['viewsCount', 'savesCount', 'inquiriesCount', 'reportsCount', 'status', 'updatedAt']) &&
+                           (!incoming().diff(existing()).affectedKeys().hasAny(['status']) || (incoming().status == 'hidden' && incoming().reportsCount >= 3)) &&
+                           (!incoming().diff(existing()).affectedKeys().hasAny(['reportsCount']) || incoming().reportsCount >= existing().reportsCount)
+                         )
+                       );
+
+      allow delete: if isValidId(listingId) &&
+                       isSignedIn() &&
+                       (existing().sellerUid == request.auth.uid || isVerifiedAdmin());
+    }
+
+    function isValidBusinessProfile(data, ownerUid) {
+      return data.ownerUid is string &&
+             data.ownerUid == ownerUid &&
+             data.businessName is string &&
+             data.businessName.size() >= 1 &&
+             data.businessName.size() <= 80 &&
+             data.category is string &&
+             data.category.size() >= 1 &&
+             data.category.size() <= 40 &&
+             (!('description' in data) || (data.description is string && data.description.size() <= 300)) &&
+             (!('location' in data) || (data.location is string && data.location.size() <= 100)) &&
+             (!('contactPhone' in data) || (data.contactPhone is string && data.contactPhone.size() <= 30)) &&
+             (!('businessHours' in data) || (data.businessHours is string && data.businessHours.size() <= 80)) &&
+             (!('welcomeMessage' in data) || (data.welcomeMessage is string && data.welcomeMessage.size() <= 280)) &&
+             (!('awayMessage' in data) || (data.awayMessage is string && data.awayMessage.size() <= 280)) &&
+             (!('automatedRepliesEnabled' in data) || data.automatedRepliesEnabled is bool) &&
+             (!('quickReplies' in data) || (data.quickReplies is list && data.quickReplies.size() <= 10)) &&
+             (!('avatarColor' in data) || (data.avatarColor is string && data.avatarColor.size() <= 40)) &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             (!('updatedAt' in data) || (data.updatedAt is timestamp && data.updatedAt <= request.time));
+    }
+
+    match /business_profiles/{ownerUid} {
+      allow get: if isValidId(ownerUid) && isSignedIn();
+      allow list: if isSignedIn();
+
+      allow create: if isSignedIn() &&
+                       isValidId(ownerUid) &&
+                       isOwner(ownerUid) &&
+                       incoming().keys().hasAll(['ownerUid', 'businessName', 'category', 'createdAt']) &&
+                       incoming().keys().hasOnly(['ownerUid', 'businessName', 'category', 'description', 'location', 'contactPhone', 'businessHours', 'welcomeMessage', 'awayMessage', 'automatedRepliesEnabled', 'quickReplies', 'avatarColor', 'createdAt', 'updatedAt']) &&
+                       isValidBusinessProfile(incoming(), ownerUid);
+
+      allow update: if isSignedIn() &&
+                       isValidId(ownerUid) &&
+                       isOwner(ownerUid) &&
+                       isValidBusinessProfile(incoming(), ownerUid) &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['businessName', 'category', 'description', 'location', 'contactPhone', 'businessHours', 'welcomeMessage', 'awayMessage', 'automatedRepliesEnabled', 'quickReplies', 'avatarColor', 'updatedAt']);
+
+      allow delete: if isValidId(ownerUid) && (isOwner(ownerUid) || isVerifiedAdmin());
+    }
+
+    function isValidBusinessProduct(data, productId) {
+      return data.productId is string &&
+             data.productId == productId &&
+             data.businessId is string &&
+             data.businessId.size() >= 1 &&
+             data.businessId.size() <= 128 &&
+             data.ownerUid is string &&
+             data.ownerUid == data.businessId &&
+             data.title is string &&
+             data.title.size() >= 1 &&
+             data.title.size() <= 80 &&
+             (!('description' in data) || (data.description is string && data.description.size() <= 240)) &&
+             data.category is string &&
+             data.category.size() >= 1 &&
+             data.category.size() <= 40 &&
+             data.priceUgx is int &&
+             data.priceUgx >= 100 &&
+             data.priceUgx <= 50000000 &&
+             data.inStock is bool &&
+             (!('badgeColor' in data) || (data.badgeColor is string && data.badgeColor.size() <= 40)) &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             (!('updatedAt' in data) || (data.updatedAt is timestamp && data.updatedAt <= request.time));
+    }
+
+    match /business_products/{productId} {
+      allow get: if isValidId(productId) && isSignedIn();
+      allow list: if isSignedIn();
+
+      allow create: if isSignedIn() &&
+                       isValidId(productId) &&
+                       incoming().keys().hasAll(['productId', 'businessId', 'ownerUid', 'title', 'category', 'priceUgx', 'inStock', 'createdAt']) &&
+                       incoming().keys().hasOnly(['productId', 'businessId', 'ownerUid', 'title', 'description', 'category', 'priceUgx', 'inStock', 'badgeColor', 'createdAt', 'updatedAt']) &&
+                       incoming().ownerUid == request.auth.uid &&
+                       incoming().businessId == request.auth.uid &&
+                       isValidBusinessProduct(incoming(), productId);
+
+      allow update: if isSignedIn() &&
+                       isValidId(productId) &&
+                       (existing().ownerUid == request.auth.uid || isVerifiedAdmin()) &&
+                       isValidBusinessProduct(incoming(), productId) &&
+                       incoming().productId == existing().productId &&
+                       incoming().businessId == existing().businessId &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'category', 'priceUgx', 'inStock', 'badgeColor', 'updatedAt']);
+
+      allow delete: if isValidId(productId) &&
+                       isSignedIn() &&
+                       (existing().ownerUid == request.auth.uid || isVerifiedAdmin());
+    }
   }
 }
