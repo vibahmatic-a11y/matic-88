@@ -195,14 +195,27 @@ data class CloudChatMessage(
     val mediaUrl: String = "",
     val viewOnce: Boolean = false,
     val deletedForAll: Boolean = false,
+    val reactions: Map<String, String> = emptyMap(),
+    @ServerTimestamp val editedAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
     fun createdAtMs(): Long = createdAt?.toDate()?.time ?: 0L
 
+    fun editedAtMs(): Long = editedAt?.toDate()?.time ?: 0L
+
     fun toJsonObject(): JSONObject {
         val resolvedId = messageId.ifBlank { id }
         val createdMs = createdAtMs()
+        val editedMs = editedAtMs()
+        val reactionsJson = JSONObject()
+        for ((uidKey, emojiVal) in reactions) {
+            val cleanUid = uidKey.trim()
+            val cleanEmoji = emojiVal.trim()
+            if (cleanUid.isNotEmpty() && cleanEmoji.isNotEmpty()) {
+                reactionsJson.put(cleanUid, cleanEmoji)
+            }
+        }
         return JSONObject().apply {
             put("id", resolvedId)
             put("chatId", chatId)
@@ -213,6 +226,10 @@ data class CloudChatMessage(
             put("mediaUrl", mediaUrl)
             put("viewOnce", viewOnce)
             put("deletedForAll", deletedForAll)
+            put("reactions", reactionsJson)
+            if (editedMs > 0L) {
+                put("editedAtMs", editedMs)
+            }
             put("createdAt", createdMs)
         }
     }
@@ -346,7 +363,7 @@ class VmChatSocialRepository(
         )
     }
 
-    fun observeMessages(chatId: String, userId: String): Flow<List<CloudChatMessage>> = flow {
+    fun observeMessages(chatId: String, userId: String, pageLimit: Long = 250L): Flow<List<CloudChatMessage>> = flow {
         require(chatId.isNotBlank()) { "chatId must not be blank" }
         val uid = requireUid()
         check(uid == userId) { "Refusing cross-user message observation." }
@@ -356,7 +373,7 @@ class VmChatSocialRepository(
                 .document(chatId)
                 .collection("messages")
                 .whereArrayContains("memberIds", uid)
-                .limit(250)
+                .limit(pageLimit.coerceIn(20L, 400L))
                 .snapshots()
                 .map { snapshot ->
                     snapshot.documents
@@ -381,6 +398,44 @@ class VmChatSocialRepository(
                     throw error
                 }
         )
+    }
+
+    suspend fun fetchOlderMessages(
+        chatId: String,
+        beforeCreatedAtMs: Long,
+        pageSize: Long = 60L,
+    ): Result<List<CloudChatMessage>> {
+        val cleanChatId = chatId.trim()
+        val path = "chats/$cleanChatId/messages"
+        return try {
+            val uid = requireUid()
+            val snap = db.collection("chats")
+                .document(cleanChatId)
+                .collection("messages")
+                .whereArrayContains("memberIds", uid)
+                .limit(400L)
+                .get()
+                .await()
+            val all = snap.documents
+                .mapNotNull { doc ->
+                    doc.toObject(
+                        CloudChatMessage::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }
+                .sortedBy { it.createdAtMs() }
+            val older = if (beforeCreatedAtMs > 0L) {
+                all.filter { it.createdAtMs() < beforeCreatedAtMs }
+            } else {
+                all
+            }
+            Result.success(older.takeLast(pageSize.coerceIn(10L, 100L).toInt()))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, path)
+            Result.failure(e)
+        }
     }
 
     suspend fun createOrGetDirectChat(
@@ -770,6 +825,70 @@ class VmChatSocialRepository(
                     mapOf(
                         "body" to """{"text":"This message was deleted"}""",
                         "deletedForAll" to true,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun editMessageBody(
+        chatId: String,
+        messageId: String,
+        newBody: String,
+    ): Result<Unit> {
+        val cleanChatId = chatId.trim()
+        val cleanMsgId = messageId.trim()
+        val path = "chats/$cleanChatId/messages/$cleanMsgId"
+        return try {
+            requireUid()
+            val safeBody = newBody.take(650000)
+            db.collection("chats")
+                .document(cleanChatId)
+                .collection("messages")
+                .document(cleanMsgId)
+                .update(
+                    mapOf(
+                        "body" to safeBody,
+                        "editedAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleMessageReaction(
+        chatId: String,
+        messageId: String,
+        emoji: String,
+    ): Result<Unit> {
+        val cleanChatId = chatId.trim()
+        val cleanMsgId = messageId.trim()
+        val cleanEmoji = emoji.trim().take(16)
+        val path = "chats/$cleanChatId/messages/$cleanMsgId"
+        return try {
+            val uid = requireUid()
+            val updateValue: Any = if (cleanEmoji.isEmpty()) FieldValue.delete() else cleanEmoji
+            db.collection("chats")
+                .document(cleanChatId)
+                .collection("messages")
+                .document(cleanMsgId)
+                .update(
+                    mapOf(
+                        "reactions.$uid" to updateValue,
                         "updatedAt" to FieldValue.serverTimestamp(),
                     )
                 )

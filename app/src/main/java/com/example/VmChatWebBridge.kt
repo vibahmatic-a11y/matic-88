@@ -414,6 +414,10 @@ internal class VmChatAndroidBridge(
     private val onSendChatMessage: (String, String, String, String, Boolean, String) -> String = { _, _, _, _, _, _ -> """{"error":"Unavailable"}""" },
     private val onSendChatMessageAsync: (String, String, String, String, String, Boolean, String) -> Unit = { _, _, _, _, _, _, _ -> },
     private val onDeleteChatMessageForAll: (String, String) -> Unit = { _, _ -> },
+    private val onEditChatMessage: (String, String, String) -> Unit = { _, _, _ -> },
+    private val onToggleChatMessageReaction: (String, String, String) -> Unit = { _, _, _ -> },
+    private val onLoadOlderChatMessagesAsync: (String, String, Long, Long) -> Unit = { _, _, _, _ -> },
+    private val onSyncNotificationPrefs: (String) -> Unit = {},
     private val onMarkChatRead: (String) -> Unit = {},
     private val onSetReadReceiptsEnabled: (Boolean) -> Unit = {},
     private val onReportUserActivity: (String, Boolean, Boolean, String, String, String) -> Unit = { _, _, _, _, _, _ -> },
@@ -716,6 +720,38 @@ internal class VmChatAndroidBridge(
     fun deleteChatMessageForAll(chatId: String, messageId: String) {
         try {
             onDeleteChatMessageForAll(chatId, messageId)
+        } catch (_: Exception) {
+        }
+    }
+
+    @JavascriptInterface
+    fun editChatMessage(chatId: String, messageId: String, bodyJson: String) {
+        try {
+            onEditChatMessage(chatId, messageId, bodyJson)
+        } catch (_: Exception) {
+        }
+    }
+
+    @JavascriptInterface
+    fun toggleChatMessageReaction(chatId: String, messageId: String, emoji: String) {
+        try {
+            onToggleChatMessageReaction(chatId, messageId, emoji)
+        } catch (_: Exception) {
+        }
+    }
+
+    @JavascriptInterface
+    fun loadOlderChatMessagesAsync(requestId: String, chatId: String, beforeCreatedAtMs: Long, pageSize: Long) {
+        try {
+            onLoadOlderChatMessagesAsync(requestId, chatId, beforeCreatedAtMs, pageSize)
+        } catch (_: Exception) {
+        }
+    }
+
+    @JavascriptInterface
+    fun syncNotificationPrefsJson(prefsJson: String) {
+        try {
+            onSyncNotificationPrefs(prefsJson)
         } catch (_: Exception) {
         }
     }

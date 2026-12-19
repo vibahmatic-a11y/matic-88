@@ -16,10 +16,28 @@ import java.util.concurrent.ConcurrentHashMap
 internal object VmNotificationHelper {
 
     const val CHANNEL_IMPORTANT_MESSAGES = "vmchat_important_messages"
+    const val CHANNEL_IMPORTANT_MESSAGES_SILENT = "vmchat_important_messages_silent"
     const val CHANNEL_IMPORTANT_UPDATES = "vmchat_important_updates"
 
     private val allowedCategories = setOf("message", "call", "update", "order")
     private val recentTags = ConcurrentHashMap<String, Long>()
+    @Volatile var soundEnabled: Boolean = true
+        private set
+    @Volatile var showPreview: Boolean = true
+        private set
+    @Volatile var mutedChatIds: Set<String> = emptySet()
+        private set
+
+    fun updateNotificationPrefs(sound: Boolean, preview: Boolean, mutedIds: Set<String>) {
+        soundEnabled = sound
+        showPreview = preview
+        mutedChatIds = mutedIds.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+    }
+
+    fun isChatMuted(chatId: String): Boolean {
+        val clean = chatId.trim()
+        return clean.isNotEmpty() && mutedChatIds.contains(clean)
+    }
 
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -34,6 +52,16 @@ internal object VmNotificationHelper {
             enableVibration(true)
         }
 
+        val silentMessagesChannel = NotificationChannel(
+            CHANNEL_IMPORTANT_MESSAGES_SILENT,
+            "${context.getString(R.string.notif_channel_messages_name)} (Silent)",
+            NotificationManager.IMPORTANCE_DEFAULT,
+        ).apply {
+            description = context.getString(R.string.notif_channel_messages_desc)
+            setSound(null, null)
+            enableVibration(false)
+        }
+
         val updatesChannel = NotificationChannel(
             CHANNEL_IMPORTANT_UPDATES,
             context.getString(R.string.notif_channel_updates_name),
@@ -42,7 +70,7 @@ internal object VmNotificationHelper {
             description = context.getString(R.string.notif_channel_updates_desc)
         }
 
-        manager.createNotificationChannels(listOf(messagesChannel, updatesChannel))
+        manager.createNotificationChannels(listOf(messagesChannel, silentMessagesChannel, updatesChannel))
     }
 
     fun canPostNotifications(context: Context): Boolean {
@@ -70,14 +98,21 @@ internal object VmNotificationHelper {
         val cleanCategory = category.trim().lowercase()
         if (!isImportantCategory(cleanCategory)) return false
 
+        val cleanTag = tag.trim()
+        if (cleanCategory == "message" && cleanTag.startsWith("chat_")) {
+            val chatId = cleanTag.removePrefix("chat_")
+            if (isChatMuted(chatId)) return false
+        }
+
         val cleanTitle = title.trim().take(80)
-        val cleanBody = body.trim().take(240)
-        if (cleanTitle.isBlank() || cleanBody.isBlank()) return false
+        val rawBody = body.trim().take(240)
+        if (cleanTitle.isBlank() || rawBody.isBlank()) return false
+        val cleanBody = if (cleanCategory == "message" && !showPreview) "New message" else rawBody
 
         ensureChannels(context)
         if (!canPostNotifications(context)) return false
 
-        val dedupKey = "${cleanCategory}|${tag.trim()}|$cleanTitle|$cleanBody"
+        val dedupKey = "${cleanCategory}|$cleanTag|$cleanTitle|$rawBody"
         val now = System.currentTimeMillis()
         val lastAt = recentTags[dedupKey]
         if (lastAt != null && now - lastAt < 8_000L) {
@@ -89,30 +124,31 @@ internal object VmNotificationHelper {
             recentTags.entries.removeIf { it.value < cutoff }
         }
 
-        val channelId = if (cleanCategory == "message" || cleanCategory == "call") {
-            CHANNEL_IMPORTANT_MESSAGES
-        } else {
-            CHANNEL_IMPORTANT_UPDATES
+        val channelId = when {
+            cleanCategory == "call" -> CHANNEL_IMPORTANT_MESSAGES
+            cleanCategory == "message" && soundEnabled -> CHANNEL_IMPORTANT_MESSAGES
+            cleanCategory == "message" -> CHANNEL_IMPORTANT_MESSAGES_SILENT
+            else -> CHANNEL_IMPORTANT_UPDATES
         }
 
         val openIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            if (tag.isNotBlank()) putExtra("vm_notif_tag", tag)
+            if (cleanTag.isNotBlank()) putExtra("vm_notif_tag", cleanTag)
         }
         val contentPendingIntent = PendingIntent.getActivity(
             context,
-            (tag.ifBlank { cleanTitle }).hashCode(),
+            (cleanTag.ifBlank { cleanTitle }).hashCode(),
             openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        val priority = if (cleanCategory == "message" || cleanCategory == "call") {
-            NotificationCompat.PRIORITY_HIGH
-        } else {
-            NotificationCompat.PRIORITY_DEFAULT
+        val priority = when {
+            cleanCategory == "call" -> NotificationCompat.PRIORITY_HIGH
+            cleanCategory == "message" && soundEnabled -> NotificationCompat.PRIORITY_HIGH
+            else -> NotificationCompat.PRIORITY_DEFAULT
         }
 
-        val notification = NotificationCompat.Builder(context, channelId)
+        val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(cleanTitle)
             .setContentText(cleanBody)
@@ -127,9 +163,14 @@ internal object VmNotificationHelper {
             )
             .setAutoCancel(true)
             .setContentIntent(contentPendingIntent)
-            .build()
 
-        val notificationId = 3000 + ((tag.ifBlank { "${cleanCategory}_$cleanTitle" }).hashCode() and 0x0FFF)
+        if (cleanCategory == "message" && !soundEnabled) {
+            builder.setSilent(true)
+        }
+
+        val notification = builder.build()
+
+        val notificationId = 3000 + ((cleanTag.ifBlank { "${cleanCategory}_$cleanTitle" }).hashCode() and 0x0FFF)
         return try {
             NotificationManagerCompat.from(context).notify(notificationId, notification)
             true

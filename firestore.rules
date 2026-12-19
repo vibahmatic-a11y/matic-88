@@ -181,6 +181,8 @@ service cloud.firestore {
              (!('mediaUrl' in data) || (data.mediaUrl is string && data.mediaUrl.size() <= 650000 && (data.mediaUrl == '' || data.mediaUrl.matches('^https://.*') || data.mediaUrl.matches('^data:.*') || data.mediaUrl.matches('^local-[a-z]+://.*')))) &&
              (!('viewOnce' in data) || data.viewOnce is bool) &&
              (!('deletedForAll' in data) || data.deletedForAll is bool) &&
+             (!('reactions' in data) || (data.reactions is map && data.reactions.size() <= 50)) &&
+             (!('editedAt' in data) || (data.editedAt is timestamp && data.editedAt <= request.time)) &&
              data.createdAt is timestamp &&
              data.createdAt <= request.time &&
              (!('updatedAt' in data) || (data.updatedAt is timestamp && data.updatedAt <= request.time));
@@ -347,7 +349,7 @@ service cloud.firestore {
                          exists(/databases/$(database)/documents/chats/$(chatId)) &&
                          request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.memberIds &&
                          incoming().keys().hasAll(['messageId', 'chatId', 'senderId', 'senderName', 'memberIds', 'type', 'body', 'createdAt']) &&
-                         incoming().keys().hasOnly(['messageId', 'chatId', 'senderId', 'senderName', 'memberIds', 'type', 'body', 'mediaUrl', 'viewOnce', 'deletedForAll', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['messageId', 'chatId', 'senderId', 'senderName', 'memberIds', 'type', 'body', 'mediaUrl', 'viewOnce', 'deletedForAll', 'reactions', 'editedAt', 'createdAt', 'updatedAt']) &&
                          incoming().senderId == request.auth.uid &&
                          incoming().memberIds == get(/databases/$(database)/documents/chats/$(chatId)).data.memberIds &&
                          isValidChatMessage(incoming(), chatId, messageId);
@@ -356,7 +358,6 @@ service cloud.firestore {
                          isValidId(chatId) &&
                          isValidId(messageId) &&
                          request.auth.uid in existing().memberIds &&
-                         existing().senderId == request.auth.uid &&
                          isValidChatMessage(incoming(), chatId, messageId) &&
                          incoming().messageId == existing().messageId &&
                          incoming().chatId == existing().chatId &&
@@ -364,7 +365,22 @@ service cloud.firestore {
                          incoming().memberIds == existing().memberIds &&
                          incoming().type == existing().type &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['body', 'deletedForAll', 'updatedAt']);
+                         (
+                           (existing().senderId == request.auth.uid &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['body', 'deletedForAll', 'editedAt', 'updatedAt'])) ||
+                           (incoming().diff(existing()).affectedKeys().hasOnly(['reactions', 'updatedAt']) &&
+                            (
+                              ((!('reactions' in existing()) || existing().reactions == null)
+                                ? (!('reactions' in incoming()) || incoming().reactions == null || incoming().reactions.keys().hasOnly([request.auth.uid]))
+                                : ((!('reactions' in incoming()) || incoming().reactions == null)
+                                    ? existing().reactions.keys().hasOnly([request.auth.uid])
+                                    : incoming().reactions.diff(existing().reactions).affectedKeys().hasOnly([request.auth.uid]))) &&
+                              (!('reactions' in incoming()) || !(request.auth.uid in incoming().reactions) ||
+                               (incoming().reactions[request.auth.uid] is string &&
+                                incoming().reactions[request.auth.uid].size() >= 1 &&
+                                incoming().reactions[request.auth.uid].size() <= 16))
+                            ))
+                         );
 
         allow delete: if false;
       }

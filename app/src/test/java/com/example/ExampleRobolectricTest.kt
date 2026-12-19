@@ -1211,6 +1211,114 @@ class ExampleRobolectricTest {
         assertTrue(vmChatHtml.contains("__vmRecToken"))
         assertTrue(vmChatHtml.contains("t===_l()?.uid||Al()"))
     }
+
+    @Test
+    fun `messaging upgrade serializes reactions editedAt notification prefs and exposes new bridge methods`() {
+        val editedTs = Timestamp(1700001234L, 0)
+        val msg = CloudChatMessage(
+            id = "m_up_1",
+            messageId = "m_up_1",
+            chatId = "dm_up",
+            senderId = "u1",
+            senderName = "Alice",
+            type = "text",
+            body = """{"text":"Updated"}""",
+            reactions = mapOf("u2" to "❤️", "u1" to "👍"),
+            editedAt = editedTs,
+            createdAt = Timestamp(1700001000L, 0),
+        )
+        val json = msg.toJsonObject()
+        assertEquals(editedTs.toDate().time, json.optLong("editedAtMs"))
+        val reactionsJson = json.getJSONObject("reactions")
+        assertEquals("❤️", reactionsJson.optString("u2"))
+        assertEquals("👍", reactionsJson.optString("u1"))
+
+        val prevSound = VmNotificationHelper.soundEnabled
+        val prevPreview = VmNotificationHelper.showPreview
+        val prevMuted = VmNotificationHelper.mutedChatIds
+        try {
+            VmNotificationHelper.updateNotificationPrefs(
+                sound = false,
+                preview = false,
+                mutedIds = setOf("dm_muted"),
+            )
+            assertFalse(VmNotificationHelper.soundEnabled)
+            assertFalse(VmNotificationHelper.showPreview)
+            assertTrue(VmNotificationHelper.isChatMuted("dm_muted"))
+            assertFalse(VmNotificationHelper.isChatMuted("dm_active"))
+        } finally {
+            VmNotificationHelper.updateNotificationPrefs(prevSound, prevPreview, prevMuted)
+        }
+
+        val declaredNames = VmChatAndroidBridge::class.java.declaredMethods
+            .filter { it.isAnnotationPresent(JavascriptInterface::class.java) }
+            .map { it.name }
+            .toSet()
+        listOf(
+            "editChatMessage",
+            "toggleChatMessageReaction",
+            "loadOlderChatMessagesAsync",
+            "syncNotificationPrefsJson",
+        ).forEach { name ->
+            assertTrue("Missing @JavascriptInterface $name", declaredNames.contains(name))
+        }
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val html = context.assets.open("www/VM-Chat.html").bufferedReader().use { it.readText() }
+        listOf(
+            "data-vm-chat-scope",
+            "vm-bubble-out-lead",
+            "vm-bubble-in-lead",
+            "vm-edited-label",
+            "vm-composer-bar",
+            "vm-composer-pill",
+            "toggleChatMessageReaction",
+            "editChatMessage",
+            "loadOlderChatMessagesAsync",
+            "syncNotificationPrefsJson",
+            "vm-older-messages-result",
+            "Dark Chat",
+            "VM Green",
+            "Profile photo visibility",
+            "Status visibility",
+            "Message notification sound",
+            "Show message previews in notifications",
+        ).forEach { marker ->
+            assertTrue("Missing VM-Chat.html marker: $marker", html.contains(marker))
+        }
+    }
+
+    @Test
+    fun `background video delete chat messages and photo crop rotate editor are bundled`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val videoBytes = context.assets.open("www/vm_bg_video.mp4").use { it.readBytes() }
+        assertTrue("Bundled background video must be non-empty", videoBytes.size > 100_000)
+        assertEquals("video/mp4", guessMimeType("vm_bg_video.mp4"))
+
+        val html = context.assets.open("www/VM-Chat.html").bufferedReader().use { it.readText() }
+        listOf(
+            "vm-header-bg-video",
+            "./vm_bg_video.mp4",
+            "__vmGetDeletedChatIds",
+            "__vmAddDeletedChatId",
+            "__vmClearChatAll",
+            "Clear chat messages?",
+            "Clear Chat Messages",
+            "Chat options",
+            "Delete message",
+            "__VmPhotoEditorHost",
+            "__vmOpenPhotoEditor",
+            "Adjust Profile Photo (DP)",
+            "Preview, Rotate & Crop Photo",
+            "Save Cropped Photo",
+            "Rotate -90°",
+            "Rotate +90°",
+        ).forEach { marker ->
+            assertTrue("Missing VM-Chat.html marker: $marker", html.contains(marker))
+        }
+    }
 }
+
+
 
 

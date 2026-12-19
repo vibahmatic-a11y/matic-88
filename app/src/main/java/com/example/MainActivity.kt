@@ -407,26 +407,33 @@ private fun VmChatAuthenticatedHost(
     val shopRepository = remember(user.uid, firestoreDb) { VmShopRepository(firestoreDb) }
     val lifecycleOwner = LocalLifecycleOwner.current
 
+    val lastMarkedReadMsgIdByChat = remember(user.uid) { java.util.concurrent.ConcurrentHashMap<String, String>() }
+
     fun ensureChatMessageSubscription(rawChatId: String) {
         val cleanId = rawChatId.trim()
         if (cleanId.isEmpty() || cleanId.startsWith("saved_") || messageObserverJobs.containsKey(cleanId)) return
-        val job = authScope.launch {
+        val job = authScope.launch(kotlinx.coroutines.Dispatchers.Default) {
             try {
                 socialRepository.observeMessages(cleanId, user.uid).collect { list ->
                     val json = JSONArray(list.map { it.toJsonObject() }).toString()
-                    latestCloudMessagesByChat[cleanId] = json
-                    val quotedId = JSONObject.quote(cleanId)
-                    activity?.runOnUiThread {
-                        webViewRef?.evaluateJavascript(
-                            "window.__VM_CLOUD_MESSAGES__ = window.__VM_CLOUD_MESSAGES__ || {}; window.__VM_CLOUD_MESSAGES__[$quotedId] = $json; window.dispatchEvent(new CustomEvent('vm-cloud-messages-updated', { detail: { chatId: $quotedId, messages: $json } }));",
-                            null
-                        )
+                    val prevJson = latestCloudMessagesByChat[cleanId]
+                    if (json != prevJson) {
+                        latestCloudMessagesByChat[cleanId] = json
+                        val quotedId = JSONObject.quote(cleanId)
+                        activity?.runOnUiThread {
+                            webViewRef?.evaluateJavascript(
+                                "window.__VM_CLOUD_MESSAGES__ = window.__VM_CLOUD_MESSAGES__ || {}; window.__VM_CLOUD_MESSAGES__[$quotedId] = $json; window.dispatchEvent(new CustomEvent('vm-cloud-messages-updated', { detail: { chatId: $quotedId, messages: $json } }));",
+                                null
+                            )
+                        }
                     }
-                    if (isAppInForeground && activeOpenChatId == cleanId && readReceiptsEnabled &&
-                        list.any { it.senderId.isNotBlank() && it.senderId != user.uid }
-                    ) {
-                        launch(Dispatchers.IO) {
-                            socialRepository.markChatRead(cleanId)
+                    if (isAppInForeground && activeOpenChatId == cleanId && readReceiptsEnabled) {
+                        val latestPeerMsgId = list.lastOrNull { it.senderId.isNotBlank() && it.senderId != user.uid }?.id
+                        if (!latestPeerMsgId.isNullOrBlank() && lastMarkedReadMsgIdByChat[cleanId] != latestPeerMsgId) {
+                            lastMarkedReadMsgIdByChat[cleanId] = latestPeerMsgId
+                            launch(Dispatchers.IO) {
+                                socialRepository.markChatRead(cleanId)
+                            }
                         }
                     }
                 }
@@ -1135,6 +1142,65 @@ private fun VmChatAuthenticatedHost(
                                         socialRepository.markMessageDeletedForAll(chatId, messageId)
                                     }
                                 },
+                                onEditChatMessage = { chatId, messageId, bodyJson ->
+                                    authScope.launch(Dispatchers.IO) {
+                                        socialRepository.editMessageBody(chatId, messageId, bodyJson)
+                                    }
+                                },
+                                onToggleChatMessageReaction = { chatId, messageId, emoji ->
+                                    authScope.launch(Dispatchers.IO) {
+                                        socialRepository.toggleMessageReaction(chatId, messageId, emoji)
+                                    }
+                                },
+                                onLoadOlderChatMessagesAsync = { requestId, chatId, beforeMs, pageSize ->
+                                    authScope.launch(Dispatchers.IO) {
+                                        val cleanChatId = chatId.trim()
+                                        val payload = socialRepository.fetchOlderMessages(
+                                            chatId = cleanChatId,
+                                            beforeCreatedAtMs = beforeMs,
+                                            pageSize = pageSize.coerceIn(10L, 100L),
+                                        ).fold(
+                                            onSuccess = { olderList ->
+                                                val arr = JSONArray(olderList.map { it.toJsonObject() })
+                                                JSONObject()
+                                                    .put("requestId", requestId)
+                                                    .put("ok", true)
+                                                    .put("chatId", cleanChatId)
+                                                    .put("messages", arr)
+                                                    .toString()
+                                            },
+                                            onFailure = { err ->
+                                                JSONObject()
+                                                    .put("requestId", requestId)
+                                                    .put("ok", false)
+                                                    .put("chatId", cleanChatId)
+                                                    .put("error", err.localizedMessage ?: "Failed to load older messages")
+                                                    .toString()
+                                            }
+                                        )
+                                        activity.runOnUiThread {
+                                            webViewRef?.evaluateJavascript(
+                                                "window.dispatchEvent(new CustomEvent('vm-older-messages-result', { detail: $payload }));",
+                                                null
+                                            )
+                                        }
+                                    }
+                                },
+                                onSyncNotificationPrefs = { rawJson ->
+                                    try {
+                                        val obj = JSONObject(rawJson)
+                                        val sound = obj.optBoolean("soundEnabled", true)
+                                        val preview = obj.optBoolean("showPreview", true)
+                                        val arr = obj.optJSONArray("mutedChatIds") ?: JSONArray()
+                                        val muted = mutableSetOf<String>()
+                                        for (i in 0 until arr.length()) {
+                                            val cid = arr.optString(i, "").trim()
+                                            if (cid.isNotEmpty()) muted.add(cid)
+                                        }
+                                        VmNotificationHelper.updateNotificationPrefs(sound, preview, muted)
+                                    } catch (_: Exception) {
+                                    }
+                                },
                                 onMarkChatRead = { rawChatId ->
                                     val cleanId = rawChatId.trim()
                                     if (cleanId.isNotEmpty() && readReceiptsEnabled) {
@@ -1299,13 +1365,66 @@ private fun VmChatAuthenticatedHost(
                                 if (stream != null) {
                                     val resolvedName = if (assetRelPath.contains('.')) assetRelPath else "VM-Chat.html"
                                     val mime = guessMimeType(resolvedName)
+                                    val isMediaAsset = resolvedName.endsWith(".mp4", true) ||
+                                        resolvedName.endsWith(".webm", true) ||
+                                        resolvedName.endsWith(".mov", true) ||
+                                        resolvedName.endsWith(".mp3", true) ||
+                                        resolvedName.endsWith(".m4a", true)
                                     val cacheHeader = if (resolvedName.endsWith(".jpg", true) ||
                                         resolvedName.endsWith(".png", true) ||
-                                        resolvedName.endsWith(".svg", true)
+                                        resolvedName.endsWith(".svg", true) ||
+                                        isMediaAsset
                                     ) {
                                         "public, max-age=604800"
                                     } else {
                                         "no-cache"
+                                    }
+                                    if (isMediaAsset) {
+                                        val bytes = stream.use { it.readBytes() }
+                                        val totalLen = bytes.size
+                                        val rangeHeader = request.requestHeaders?.entries
+                                            ?.firstOrNull { it.key.equals("Range", ignoreCase = true) }
+                                            ?.value
+                                        if (rangeHeader != null && rangeHeader.startsWith("bytes=") && totalLen > 0) {
+                                            val spec = rangeHeader.removePrefix("bytes=").substringBefore(',').trim()
+                                            val dash = spec.indexOf('-')
+                                            if (dash >= 0) {
+                                                val startPart = spec.substring(0, dash).trim()
+                                                val endPart = spec.substring(dash + 1).trim()
+                                                val start = startPart.toIntOrNull()?.coerceIn(0, totalLen - 1) ?: 0
+                                                val end = endPart.toIntOrNull()?.coerceIn(start, totalLen - 1) ?: (totalLen - 1)
+                                                val chunkLen = end - start + 1
+                                                val headers = mapOf(
+                                                    "Access-Control-Allow-Origin" to "*",
+                                                    "Accept-Ranges" to "bytes",
+                                                    "Content-Range" to "bytes $start-$end/$totalLen",
+                                                    "Content-Length" to chunkLen.toString(),
+                                                    "Cache-Control" to cacheHeader
+                                                )
+                                                return WebResourceResponse(
+                                                    mime,
+                                                    null,
+                                                    206,
+                                                    "Partial Content",
+                                                    headers,
+                                                    ByteArrayInputStream(bytes, start, chunkLen)
+                                                )
+                                            }
+                                        }
+                                        val headers = mapOf(
+                                            "Access-Control-Allow-Origin" to "*",
+                                            "Accept-Ranges" to "bytes",
+                                            "Content-Length" to totalLen.toString(),
+                                            "Cache-Control" to cacheHeader
+                                        )
+                                        return WebResourceResponse(
+                                            mime,
+                                            null,
+                                            200,
+                                            "OK",
+                                            headers,
+                                            ByteArrayInputStream(bytes)
+                                        )
                                     }
                                     val headers = mapOf(
                                         "Access-Control-Allow-Origin" to "*",

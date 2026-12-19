@@ -931,6 +931,94 @@ test("ShopListings & Business Catalog: published products are visible to everyon
   await assertFails(bobDb.collection("business_products").doc("prod_01").delete());
 });
 
+test("chat messages support sender edits with editedAt and per-member reactions only", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com", email_verified: true }).firestore();
+  const eveDb = testEnv.authenticatedContext(EVE_UID, { email: "eve@example.com", email_verified: true }).firestore();
+  const created = new Date(Date.now() - 2000);
+  const updated = new Date(Date.now() - 500);
+  const chatId = "dm_react_edit_test";
+  const msgId = "msg_react_edit_01";
+
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(chatId).set({
+      chatId,
+      type: "direct",
+      title: "",
+      createdBy: ALICE_UID,
+      memberIds: [ALICE_UID, BOB_UID],
+      adminIds: [ALICE_UID],
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(chatId).collection("messages").doc(msgId).set({
+      messageId: msgId,
+      chatId,
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      memberIds: [ALICE_UID, BOB_UID],
+      type: "text",
+      body: JSON.stringify({ text: "Original message" }),
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Sender can edit their own message and set editedAt
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(chatId).collection("messages").doc(msgId).update({
+      body: JSON.stringify({ text: "Edited message", editedAtMs: updated.getTime() }),
+      editedAt: updated,
+      updatedAt: updated,
+    })
+  );
+
+  // Non-sender cannot edit Alice's message body or editedAt
+  await assertFails(
+    bobDb.collection("chats").doc(chatId).collection("messages").doc(msgId).update({
+      body: JSON.stringify({ text: "Tampered by Bob" }),
+      editedAt: updated,
+      updatedAt: updated,
+    })
+  );
+
+  // Bob can add his own reaction key
+  await assertSucceeds(
+    bobDb.collection("chats").doc(chatId).collection("messages").doc(msgId).update({
+      reactions: { [BOB_UID]: "❤️" },
+      updatedAt: updated,
+    })
+  );
+
+  // Alice can add her own reaction key while preserving Bob's
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(chatId).collection("messages").doc(msgId).update({
+      reactions: { [BOB_UID]: "❤️", [ALICE_UID]: "👍" },
+      updatedAt: updated,
+    })
+  );
+
+  // Bob cannot modify or delete Alice's reaction key
+  await assertFails(
+    bobDb.collection("chats").doc(chatId).collection("messages").doc(msgId).update({
+      reactions: { [BOB_UID]: "🔥", [ALICE_UID]: "😂" },
+      updatedAt: updated,
+    })
+  );
+
+  // Non-member cannot add reactions
+  await assertFails(
+    eveDb.collection("chats").doc(chatId).collection("messages").doc(msgId).update({
+      reactions: { [BOB_UID]: "❤️", [ALICE_UID]: "👍", [EVE_UID]: "👀" },
+      updatedAt: updated,
+    })
+  );
+});
+
+
 
 
 

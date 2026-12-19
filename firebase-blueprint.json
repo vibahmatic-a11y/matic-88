@@ -362,6 +362,15 @@
           "type": "boolean",
           "description": "Whether sender deleted the message for everyone."
         },
+        "reactions": {
+          "type": "object",
+          "description": "Map of chat member UID to single emoji reaction string."
+        },
+        "editedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Optional server timestamp set when the sender edits the message."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
